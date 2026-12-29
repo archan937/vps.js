@@ -46,7 +46,9 @@ Check the security of the VPS with:
 vps audit
 ```
 
-### What it does
+The audit reads the settings that the server really uses: who can log in over SSH, what the firewall lets in, which ports are open (TCP and UDP, IPv4 and IPv6), and whether Fail2Ban, security updates, Docker and the clock work. Every finding is `[OK]`, `[WARN]` or `[FAIL]`. Something that could not be checked is a `[FAIL]`, and with one or more of those the command ends with exit code 1.
+
+### What provisioning does
 
 - Creates a non-root user with sudo access
 - Hardens SSH:
@@ -185,4 +187,4 @@ bun run test
 bun run test:server
 ```
 
-`test:server` needs Docker. It provisions a fresh Ubuntu 24.04 and takes a few minutes.
+`test:server` needs Docker. It provisions a fresh Ubuntu 24.04, breaks its security in several ways to see that the audit notices, and takes a few minutes.

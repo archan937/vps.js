@@ -22,42 +22,6 @@ export interface SSHResult {
 }
 
 /**
- * Audit check result types
- */
-export type AuditCheckType = "pass" | "fail" | "warn";
-
-/**
- * Individual audit check item
- */
-export interface AuditCheck {
-  type: AuditCheckType;
-  message: string;
-}
-
-/**
- * Complete audit results
- */
-export interface AuditResults {
-  passed: number;
-  failed: number;
-  warnings: number;
-  passedItems: string[];
-  failedItems: string[];
-  warnedItems: string[];
-}
-
-/**
- * SSH configuration values (from sshd -T)
- */
-export interface SSHConfig {
-  permitRootLogin: string;
-  passwordAuthentication: string;
-  challengeResponseAuthentication: string;
-  allowUsers: string;
-  useDNS: string;
-}
-
-/**
  * Docker Compose service types
  */
 export type ServiceType = "bun" | "mysql";
@@ -78,16 +42,6 @@ export interface ComposeProject {
   name: string;
   directory: string;
   composeFile: string;
-}
-
-/**
- * Exposed port information (from audit)
- */
-export interface ExposedPort {
-  protocol: "TCP" | "UDP";
-  port: number;
-  process?: string;
-  bindAddress: string;
 }
 
 /**

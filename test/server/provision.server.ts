@@ -59,7 +59,8 @@ beforeAll(async () => {
 }, 5 * MINUTES);
 
 afterAll(async () => {
-  await $`docker rm -f ${containers}`.nothrow().quiet();
+  await $`docker rm -fv ${containers}`.nothrow().quiet();
+  await $`docker image rm ${IMAGE}`.nothrow().quiet();
 });
 
 test.concurrent(
