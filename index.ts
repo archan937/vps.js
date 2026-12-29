@@ -13,6 +13,7 @@ async function main() {
     console.error("  git        Git repository management");
     console.error("  audit      Security audit");
     console.error("  compose    Docker Compose management");
+    console.error("  domain     Domains and their https certificates");
     console.error("  provision  Provision a new VPS");
     process.exit(1);
   }
@@ -34,12 +35,15 @@ async function main() {
       case "compose":
         await import("./src/commands/compose.js");
         break;
+      case "domain":
+        await import("./src/commands/domain.js");
+        break;
       case "provision":
         await import("./src/commands/provision.js");
         break;
       default:
         console.error(`Unknown command: ${command}`);
-        console.error("Available commands: git, audit, compose, provision");
+        console.error("Available commands: git, audit, compose, domain, provision");
         process.exit(1);
     }
   } catch (error) {

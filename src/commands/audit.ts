@@ -4,6 +4,8 @@ import { log } from "../lib/logger";
 import { sshExec, filterMOTDFromOutput } from "../lib/ssh";
 import type { AuditResults, SSHConfig, ExposedPort } from "../lib/types";
 
+const EXPECTED_PORTS = [22, 53, 80, 123, 443];
+
 /**
  * Parse SSH configuration from remote script output
  * The remote script outputs lines like "PERMIT_ROOT=no"
@@ -131,7 +133,7 @@ function parseListeningPorts(ssOutput: string): {
       bindAddr === "0.0.0.0" || bindAddr === "::" || bindAddr === "*";
     const isLocalhost = bindAddr === "127.0.0.1" || bindAddr === "::1";
     const portNum = parseInt(port, 10);
-    const isExpectedPort = portNum === 22 || portNum === 53 || portNum === 123;
+    const isExpectedPort = EXPECTED_PORTS.includes(portNum);
 
     if (isExposed && !isLocalhost && !isExpectedPort) {
       const key = `${protocol}:${port}`;
@@ -683,7 +685,7 @@ systemctl is-active --quiet ntp 2>/dev/null && echo "NTP_ACTIVE" || echo "NTP_IN
 
       if (exposedPorts.length === 0) {
         checkPass(
-          "Only SSH and essential system services (DNS, NTP) are exposed to all interfaces"
+          "Only SSH, the web server and essential system services (DNS, NTP) are exposed to all interfaces"
         );
       } else {
         const exposedList = exposedPorts

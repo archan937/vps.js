@@ -93,6 +93,31 @@ A `bun` service runs in production. Every start installs the packages of `bun.lo
 
 A `mysql` service gets its own random passwords. They are in `~/<project>/.env` on the VPS, and only your user can read that file.
 
+## Lead a domain to an app
+
+Let the DNS records of the domain point to the VPS first. Then run:
+
+```bash
+bin/domain add <project> <alias>:<port> <address> [email]
+```
+
+Example:
+
+```bash
+bin/domain add myapp app:3000 https://myapp.com me@myapp.com
+```
+
+This starts [Caddy](https://caddyserver.com) as the one web server of the VPS. For an `https` address it gets a certificate from Let's Encrypt, renews it, and sends visitors of `http` on to `https`. The email address belongs to that certificate.
+
+The app gets the address of the visitor in the header `X-Forwarded-For`. Caddy replaces whatever a visitor puts in that header.
+
+```bash
+bin/domain list
+bin/domain remove myapp.com
+```
+
+Docker opens the ports 80 and 443 itself, past UFW. The same goes for every port in `ports:` of a compose file, so give only `127.0.0.1` ports to other services.
+
 ## Manage Git repositories in compose projects
 
 The `bin/git` command helps you manage Git repositories within your docker-compose projects:

@@ -129,6 +129,8 @@ export interface DockerComposeService {
   user?: string;
   userns_mode?: string;
   init?: boolean;
+  cap_drop?: string[];
+  cap_add?: string[];
   working_dir?: string;
   volumes?: string[];
   command?: string | string[];
@@ -149,6 +151,7 @@ export interface DockerComposeService {
  */
 export interface DockerComposeNetwork {
   name?: string;
+  external?: boolean;
 }
 
 /**
