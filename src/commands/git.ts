@@ -2,7 +2,14 @@
 import { loadAndValidateVPSConfig } from "../lib/config.js";
 import { log } from "../lib/logger.js";
 import { sshExec, sshExecQuiet, sshExecStdout } from "../lib/ssh.js";
-import { getComposeHome } from "../lib/compose.js";
+import { getComposeHome, toSSHOptions, type Vps } from "../lib/compose.js";
+import { trustGitHub } from "../lib/github.js";
+import type { SSHOptions } from "../lib/types.js";
+
+const withKeys = (vps: Vps): SSHOptions => ({
+  ...toSSHOptions(vps),
+  agentForward: true,
+});
 
 /**
  * Get the app directory path for a project and alias
@@ -23,11 +30,10 @@ async function ensureGitRepo(
   appDir: string,
   config: { vpsHost: string; vpsUser: string }
 ): Promise<void> {
-  const gitExists = await sshExecQuiet(`[ -d "${appDir}/.git" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const gitExists = await sshExecQuiet(
+    `[ -d "${appDir}/.git" ]`,
+    toSSHOptions(config)
+  );
 
   if (!gitExists.success) {
     log.error(`Not a git repository: ${appDir}`);
@@ -53,11 +59,10 @@ export async function cloneRepo(
   const appDir = await getAppDir(projectName, alias, config);
 
   // Check if it's already a git repository
-  const gitExists = await sshExecQuiet(`[ -d "${appDir}/.git" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const gitExists = await sshExecQuiet(
+    `[ -d "${appDir}/.git" ]`,
+    toSSHOptions(config)
+  );
 
   if (gitExists.success) {
     log.warn(`Git repository already exists on VPS: ${appDir}`);
@@ -66,47 +71,27 @@ export async function cloneRepo(
   }
 
   // If directory exists but isn't a git repo, remove it
-  const dirExists = await sshExecQuiet(`[ -d "${appDir}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const dirExists = await sshExecQuiet(
+    `[ -d "${appDir}" ]`,
+    toSSHOptions(config)
+  );
 
   if (dirExists.success) {
     log.info(`Removing existing non-git directory: ${appDir}`);
-    await sshExec(`rm -rf "${appDir}"`, {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    });
+    await sshExec(`rm -rf "${appDir}"`, toSSHOptions(config));
   }
 
   log.info(`Cloning repository into ${appDir} on VPS`);
 
-  // Ensure GitHub host key is in known_hosts (if using GitHub)
-  if (cloneUrl.includes("github.com")) {
-    await sshExec(
-      "ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true",
-      {
-        host: config.vpsHost,
-        user: config.vpsUser,
-        agentForward: true,
-      }
-    );
-  }
+  await trustGitHub(toSSHOptions(config));
 
   // Create parent directories and clone
-  await sshExec(`mkdir -p "$(dirname "${appDir}")"`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  await sshExec(`mkdir -p "$(dirname "${appDir}")"`, toSSHOptions(config));
 
-  await sshExec(`git clone "${cloneUrl}" "${appDir}"`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  await sshExecStdout(
+    `git clone "${cloneUrl}" "${appDir}"`,
+    withKeys(config)
+  );
 
   log.ok(`Repository cloned successfully to: ${appDir}`);
 }
@@ -130,11 +115,11 @@ export async function pullRepo(
 
     log.info(`Pulling latest changes from ${appDir} on VPS`);
 
-    const result = await sshExec(`cd "${appDir}" && git pull`, {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    });
+    await trustGitHub(toSSHOptions(config));
+    const result = await sshExec(
+      `cd "${appDir}" && git pull`,
+      withKeys(config)
+    );
 
     if (result.stdout) {
       log.raw(result.stdout);
@@ -178,11 +163,13 @@ export async function branchRepo(
 
     log.info(`Getting branch information from ${appDir} on VPS`);
 
-    const result = await sshExec(`cd "${appDir}" && git branch -a`, {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    });
+    const result = await sshExec(
+
+      `cd "${appDir}" && git branch -a`,
+
+      toSSHOptions(config)
+
+    );
 
     if (result.stdout) {
       log.raw(result.stdout);
@@ -199,11 +186,7 @@ export async function branchRepo(
     // Show current branch
     const currentBranchResult = await sshExecStdout(
       `cd "${appDir}" && git branch --show-current`,
-      {
-        host: config.vpsHost,
-        user: config.vpsUser,
-        agentForward: true,
-      }
+      toSSHOptions(config)
     );
 
     if (currentBranchResult) {
@@ -241,17 +224,16 @@ export async function checkoutRepo(
   log.info(`Checking out ${ref} in ${appDir} on VPS`);
 
   // First, fetch to ensure we have the latest refs
-  await sshExec(`cd "${appDir}" && git fetch`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  await trustGitHub(toSSHOptions(config));
+  await sshExecStdout(`cd "${appDir}" && git fetch`, withKeys(config));
 
-  const result = await sshExec(`cd "${appDir}" && git checkout "${ref}"`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const result = await sshExec(
+
+    `cd "${appDir}" && git checkout "${ref}"`,
+
+    toSSHOptions(config)
+
+  );
 
   if (result.stdout) {
     log.raw(result.stdout);
@@ -359,9 +341,6 @@ async function git(): Promise<void> {
         error instanceof Error ? error.message : String(error)
       }`
     );
-    if (error instanceof Error && error.stack) {
-      log.raw(error.stack);
-    }
     process.exit(1);
   }
 }

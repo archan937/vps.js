@@ -39,6 +39,7 @@ test("serves an app over https on its domain", async () => {
         userns_mode: "host",
         cap_drop: ["ALL"],
         cap_add: ["NET_BIND_SERVICE"],
+        security_opt: ["no-new-privileges:true"],
         ports: ["80:80", "443:443", "443:443/udp"],
         volumes: [
           `${vps.home}/caddy/config:/etc/caddy:ro`,

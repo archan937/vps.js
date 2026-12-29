@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import yaml from "yaml";
-import { startVps } from "../support/vps.ts";
+import { startVps, type Vps } from "../support/vps.ts";
 
 test("starts a Bun app in production, with the packages of its lockfile", async () => {
   const vps = await startVps();
@@ -12,12 +12,15 @@ test("starts a Bun app in production, with the packages of its lockfile", async 
   expect(yaml.parse(await vps.read("party/docker-compose.yml"))).toEqual({
     services: {
       app: {
-        image: "oven/bun:latest",
+        image: "oven/bun:1",
         container_name: "app",
         userns_mode: "host",
+        user: `${process.getuid?.()}:${process.getgid?.()}`,
+        cap_drop: ["ALL"],
+        security_opt: ["no-new-privileges:true"],
         init: true,
         working_dir: "/app",
-        volumes: [`${vps.home}/party/apps/app:/app`, "/app/node_modules"],
+        volumes: [`${vps.home}/party/apps/app:/app`],
         command: [
           "sh",
           "-c",
@@ -25,7 +28,7 @@ test("starts a Bun app in production, with the packages of its lockfile", async 
         ],
         networks: ["default"],
         restart: "unless-stopped",
-        environment: { NODE_ENV: "production" },
+        environment: { NODE_ENV: "production", HOME: "/tmp" },
       },
     },
     networks: { default: { name: "party_network" } },
@@ -40,6 +43,7 @@ test("gives every MySQL its own secret passwords, outside the compose file", asy
   await vps.run("compose", "add", "party", "mysql", "stats-db");
 
   const { services } = yaml.parse(await vps.read("party/docker-compose.yml"));
+  expect(services.db.image).toBe("mysql:8.4");
   expect(services.db.environment).toEqual({
     MYSQL_ROOT_PASSWORD: "${DB_ROOT_PASSWORD}",
     MYSQL_DATABASE: "db_db",
@@ -71,4 +75,69 @@ test("keeps the passwords of a database that is added again", async () => {
   expect(await vps.read("party/.env")).toBe(
     "DB_ROOT_PASSWORD=old\nDB_PASSWORD=older\n",
   );
+});
+
+test("keeps the compose file from before a change, for its owner only", async () => {
+  const vps = await startVps();
+  await vps.run("compose", "init", "party");
+  const before = await vps.read("party/docker-compose.yml");
+  await vps.run("compose", "add", "party", "bun", "app");
+
+  const [name = "", ...others] = await readdir(join(vps.home, "party/compose-backups"));
+  expect(others).toEqual([]);
+  expect(await vps.read(`party/compose-backups/${name}`)).toBe(before);
+  const { mode } = await stat(join(vps.home, "party/compose-backups", name));
+  expect(mode & 0o777).toBe(0o600);
+});
+
+const startOldParty = async (...services: string[]): Promise<Vps> => {
+  const vps = await startVps();
+  await vps.run("compose", "init", "party");
+  for (const service of services) {
+    await vps.write(`running/party/${service}`, "old version");
+  }
+  return vps;
+};
+
+test("updates the services that are running", async () => {
+  const vps = await startOldParty("app", "db");
+  await vps.write("registry", "new version");
+
+  expect(await vps.run("compose", "update", "party")).toEqual({
+    exitCode: 0,
+    output: "[OK] Up to date and running: app, db\n",
+  });
+  expect([
+    await vps.read("running/party/app"),
+    await vps.read("running/party/db"),
+  ]).toEqual(["new version", "new version"]);
+});
+
+test("starts nothing when a project that is stopped is updated", async () => {
+  const vps = await startOldParty();
+  await vps.write("registry", "new version");
+  const before = await vps.readAll();
+
+  expect(await vps.run("compose", "update", "party")).toEqual({
+    exitCode: 0,
+    output: "[INFO] Nothing of party is running, so there is nothing to update\n",
+  });
+  expect(await vps.readAll()).toEqual(before);
+});
+
+test("leaves the old version running when the new one cannot be fetched", async () => {
+  const vps = await startOldParty("app");
+  const { exitCode, output } = await vps.run("compose", "update", "party");
+
+  expect([exitCode, output.includes("[OK]")]).toEqual([1, false]);
+  expect(await vps.read("running/party/app")).toBe("old version");
+});
+
+test("reports a new version that does not stay up", async () => {
+  const vps = await startOldParty("app");
+  await vps.write("registry", "new version");
+  await vps.write("crashes", "");
+  const { exitCode, output } = await vps.run("compose", "update", "party");
+
+  expect([exitCode, output.includes("[OK]")]).toEqual([1, false]);
 });

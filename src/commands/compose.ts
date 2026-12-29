@@ -7,13 +7,22 @@ import {
   sshExecStdout,
   filterMOTDFromOutput,
 } from "../lib/ssh.js";
-import { getComposeHome, writeCompose } from "../lib/compose.js";
+import {
+  getComposeHome,
+  getProjectDir,
+  readCompose,
+  toSSHOptions,
+  writeCompose,
+  type Vps,
+} from "../lib/compose.js";
 import { keepSecrets } from "../lib/secrets.js";
 import type {
   DockerComposeConfig,
   DockerComposeService,
 } from "../lib/types.js";
 import yaml from "yaml";
+
+const UPDATE_SECONDS = 120;
 
 /**
  * Print usage information
@@ -32,6 +41,7 @@ Commands:
   up <project>                   Start a docker-compose project
   down <project>                 Stop and remove a docker-compose project
   restart <project>              Restart a docker-compose project
+  update <project>               Fetch security updates for what is running
   start <project> <service>      Start a specific service/container
   stop <project> <service>       Stop a specific service/container
   exec <project> <alias> <cmd>   Execute a command in a container
@@ -46,7 +56,8 @@ Examples:
   bin/compose stop myapp app
   bin/compose exec myapp app bun install
   bin/compose down myapp
-  bin/compose restart myapp`);
+  bin/compose restart myapp
+  bin/compose update myapp`);
   process.exit(1);
 }
 
@@ -60,14 +71,21 @@ async function getBunService(
   config: { vpsHost: string; vpsUser: string }
 ): Promise<DockerComposeService> {
   const appDir = `${composeHome}/${projectName}/apps/${alias}`;
+  const user = await sshExecStdout(
+    'echo "$(id -u):$(id -g)"',
+    toSSHOptions(config)
+  );
 
   return {
-    image: "oven/bun:latest",
+    image: "oven/bun:1",
     container_name: alias,
     userns_mode: "host",
+    user: filterMOTDFromOutput(user),
+    cap_drop: ["ALL"],
+    security_opt: ["no-new-privileges:true"],
     init: true,
     working_dir: "/app",
-    volumes: [`${appDir}:/app`, `/app/node_modules`],
+    volumes: [`${appDir}:/app`],
     command: [
       "sh",
       "-c",
@@ -77,6 +95,7 @@ async function getBunService(
     restart: "unless-stopped",
     environment: {
       NODE_ENV: "production",
+      HOME: "/tmp",
     },
   };
 }
@@ -95,7 +114,7 @@ function getMysqlService(alias: string): DockerComposeService {
   const [rootPassword, password] = listSecretNames(alias);
 
   return {
-    image: "mysql:8.0",
+    image: "mysql:8.4",
     container_name: alias,
     environment: {
       MYSQL_ROOT_PASSWORD: `\${${rootPassword}}`,
@@ -132,11 +151,10 @@ async function initProject(
   const projectDir = `${composeHome}/${projectName}`;
 
   // Check if directory exists on VPS
-  const dirExists = await sshExecQuiet(`[ -d "${projectDir}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const dirExists = await sshExecQuiet(
+    `[ -d "${projectDir}" ]`,
+    toSSHOptions(config)
+  );
 
   if (dirExists.success) {
     log.warn(`Project directory already exists on VPS: ${projectDir}`);
@@ -146,11 +164,7 @@ async function initProject(
   log.info(`Initializing docker-compose project on VPS: ${projectName}`);
 
   // Create directory
-  await sshExec(`mkdir -p "${projectDir}"`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  await sshExec(`mkdir -p "${projectDir}"`, toSSHOptions(config));
 
   // Build docker-compose object
   const composeConfig: DockerComposeConfig = {
@@ -189,11 +203,10 @@ async function addService(
   const composeFile = `${projectDir}/docker-compose.yml`;
 
   // Check if project exists
-  const dirExists = await sshExecQuiet(`[ -d "${projectDir}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const dirExists = await sshExecQuiet(
+    `[ -d "${projectDir}" ]`,
+    toSSHOptions(config)
+  );
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
@@ -201,11 +214,13 @@ async function addService(
     process.exit(1);
   }
 
-  const fileExists = await sshExecQuiet(`[ -f "${composeFile}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const fileExists = await sshExecQuiet(
+
+    `[ -f "${composeFile}" ]`,
+
+    toSSHOptions(config)
+
+  );
 
   if (!fileExists.success) {
     log.error(`docker-compose.yml not found on VPS: ${composeFile}`);
@@ -213,11 +228,10 @@ async function addService(
   }
 
   // Download compose file
-  const composeContent = await sshExecStdout(`cat "${composeFile}"`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const composeContent = await sshExecStdout(
+    `cat "${composeFile}"`,
+    toSSHOptions(config)
+  );
 
   // Parse YAML to object
   let composeConfig: DockerComposeConfig;
@@ -255,11 +269,7 @@ async function addService(
 
   if (serviceTypeLower === "bun") {
     const appDir = `${composeHome}/${projectName}/apps/${alias}`;
-    await sshExec(`mkdir -p "${appDir}"`, {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    });
+    await sshExec(`mkdir -p "${appDir}"`, toSSHOptions(config));
     log.info(`Created app directory on VPS: ${appDir}`);
     serviceConfig = await getBunService(
       projectName,
@@ -309,12 +319,11 @@ async function addService(
 
   // Create backup
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, -5);
-  const backupFile = `/tmp/docker-compose.backup.${timestamp}.yml`;
-  await sshExec(`cp "${composeFile}" "${backupFile}"`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const backupFile = `${projectDir}/compose-backups/docker-compose.${timestamp}.yml`;
+  await sshExecStdout(
+    `umask 077 && mkdir -p "${projectDir}/compose-backups" && cat "${composeFile}" > "${backupFile}"`,
+    toSSHOptions(config)
+  );
   log.info(`Backup created on VPS at: ${backupFile}`);
 
   await writeCompose(projectName, composeConfig, config);
@@ -347,11 +356,10 @@ async function execProject(
   const composeFile = `${projectDir}/docker-compose.yml`;
 
   // Check if project exists
-  const dirExists = await sshExecQuiet(`[ -d "${projectDir}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const dirExists = await sshExecQuiet(
+    `[ -d "${projectDir}" ]`,
+    toSSHOptions(config)
+  );
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
@@ -359,11 +367,13 @@ async function execProject(
     process.exit(1);
   }
 
-  const fileExists = await sshExecQuiet(`[ -f "${composeFile}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const fileExists = await sshExecQuiet(
+
+    `[ -f "${composeFile}" ]`,
+
+    toSSHOptions(config)
+
+  );
 
   if (!fileExists.success) {
     log.error(`docker-compose.yml not found on VPS: ${composeFile}`);
@@ -373,11 +383,7 @@ async function execProject(
   // Check if container is running
   const containerRunning = await sshExecQuiet(
     `cd "${projectDir}" && docker compose ps -q ${alias} | grep -q .`,
-    {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    }
+    toSSHOptions(config)
   );
 
   if (!containerRunning.success) {
@@ -386,16 +392,6 @@ async function execProject(
     process.exit(1);
   }
 
-  // Try to fix permissions for Bun services before executing
-  const isBunService = await sshExec(
-    `grep -A 5 "^  ${alias}:" "${composeFile}" | grep -q "oven/bun"`,
-    {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    }
-  );
-
   log.info(
     `Executing command in container '${alias}' of project '${projectName}'`
   );
@@ -403,11 +399,7 @@ async function execProject(
   // Execute command
   const result = await sshExec(
     `cd "${projectDir}" && docker compose exec -T ${alias} ${command}`,
-    {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    }
+    toSSHOptions(config)
   );
 
   if (result.stdout) {
@@ -440,11 +432,10 @@ async function restartProject(
   const composeFile = `${projectDir}/docker-compose.yml`;
 
   // Check if project exists
-  const dirExists = await sshExecQuiet(`[ -d "${projectDir}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const dirExists = await sshExecQuiet(
+    `[ -d "${projectDir}" ]`,
+    toSSHOptions(config)
+  );
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
@@ -452,11 +443,13 @@ async function restartProject(
     process.exit(1);
   }
 
-  const fileExists = await sshExecQuiet(`[ -f "${composeFile}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const fileExists = await sshExecQuiet(
+
+    `[ -f "${composeFile}" ]`,
+
+    toSSHOptions(config)
+
+  );
 
   if (!fileExists.success) {
     log.error(`docker-compose.yml not found on VPS: ${composeFile}`);
@@ -465,11 +458,13 @@ async function restartProject(
 
   log.info(`Restarting docker-compose project '${projectName}' on VPS`);
 
-  const result = await sshExec(`cd "${projectDir}" && docker compose restart`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const result = await sshExec(
+
+    `cd "${projectDir}" && docker compose restart`,
+
+    toSSHOptions(config)
+
+  );
 
   if (result.stdout) {
     log.raw(result.stdout);
@@ -503,11 +498,10 @@ async function upProject(
   const composeFile = `${projectDir}/docker-compose.yml`;
 
   // Check if project exists
-  const dirExists = await sshExecQuiet(`[ -d "${projectDir}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const dirExists = await sshExecQuiet(
+    `[ -d "${projectDir}" ]`,
+    toSSHOptions(config)
+  );
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
@@ -515,11 +509,13 @@ async function upProject(
     process.exit(1);
   }
 
-  const fileExists = await sshExecQuiet(`[ -f "${composeFile}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const fileExists = await sshExecQuiet(
+
+    `[ -f "${composeFile}" ]`,
+
+    toSSHOptions(config)
+
+  );
 
   if (!fileExists.success) {
     log.error(`docker-compose.yml not found on VPS: ${composeFile}`);
@@ -528,11 +524,13 @@ async function upProject(
 
   log.info(`Starting docker-compose project '${projectName}' on VPS`);
 
-  const result = await sshExec(`cd "${projectDir}" && docker compose up -d`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const result = await sshExec(
+
+    `cd "${projectDir}" && docker compose up -d`,
+
+    toSSHOptions(config)
+
+  );
 
   if (result.stdout) {
     log.raw(result.stdout);
@@ -566,11 +564,10 @@ async function downProject(
   const composeFile = `${projectDir}/docker-compose.yml`;
 
   // Check if project exists
-  const dirExists = await sshExecQuiet(`[ -d "${projectDir}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const dirExists = await sshExecQuiet(
+    `[ -d "${projectDir}" ]`,
+    toSSHOptions(config)
+  );
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
@@ -578,11 +575,13 @@ async function downProject(
     process.exit(1);
   }
 
-  const fileExists = await sshExecQuiet(`[ -f "${composeFile}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const fileExists = await sshExecQuiet(
+
+    `[ -f "${composeFile}" ]`,
+
+    toSSHOptions(config)
+
+  );
 
   if (!fileExists.success) {
     log.error(`docker-compose.yml not found on VPS: ${composeFile}`);
@@ -592,11 +591,13 @@ async function downProject(
   log.info(`Stopping docker-compose project '${projectName}' on VPS`);
   log.info('Note: Volumes will persist and can be reused on next "up"');
 
-  const result = await sshExec(`cd "${projectDir}" && docker compose down`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const result = await sshExec(
+
+    `cd "${projectDir}" && docker compose down`,
+
+    toSSHOptions(config)
+
+  );
 
   if (result.stdout) {
     log.raw(result.stdout);
@@ -611,6 +612,29 @@ async function downProject(
   }
 
   log.ok(`Project '${projectName}' stopped successfully`);
+}
+
+/**
+ * Fetch the newest versions of the images and restart what changed
+ */
+async function updateProject(project: string, vps: Vps): Promise<void> {
+  await readCompose(project, vps);
+  const inProject = `cd "${await getProjectDir(project, vps)}" &&`;
+  const running = await sshExecStdout(
+    `${inProject} docker compose ps --services --status running`,
+    toSSHOptions(vps)
+  );
+  if (running === "") {
+    log.info(`Nothing of ${project} is running, so there is nothing to update`);
+    return;
+  }
+  const services = running.split("\n").sort();
+  const names = services.join(" ");
+  await sshExecStdout(
+    `${inProject} docker compose pull ${names} && docker compose up -d --wait --wait-timeout ${UPDATE_SECONDS} ${names}`,
+    toSSHOptions(vps)
+  );
+  log.ok(`Up to date and running: ${services.join(", ")}`);
 }
 
 /**
@@ -631,11 +655,10 @@ async function startService(
   const composeFile = `${projectDir}/docker-compose.yml`;
 
   // Check if project exists
-  const dirExists = await sshExecQuiet(`[ -d "${projectDir}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const dirExists = await sshExecQuiet(
+    `[ -d "${projectDir}" ]`,
+    toSSHOptions(config)
+  );
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
@@ -643,11 +666,13 @@ async function startService(
     process.exit(1);
   }
 
-  const fileExists = await sshExecQuiet(`[ -f "${composeFile}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const fileExists = await sshExecQuiet(
+
+    `[ -f "${composeFile}" ]`,
+
+    toSSHOptions(config)
+
+  );
 
   if (!fileExists.success) {
     log.error(`docker-compose.yml not found on VPS: ${composeFile}`);
@@ -660,11 +685,7 @@ async function startService(
 
   const result = await sshExec(
     `cd "${projectDir}" && docker compose start ${serviceName}`,
-    {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    }
+    toSSHOptions(config)
   );
 
   if (result.stdout) {
@@ -700,11 +721,10 @@ async function stopService(
   const composeFile = `${projectDir}/docker-compose.yml`;
 
   // Check if project exists
-  const dirExists = await sshExecQuiet(`[ -d "${projectDir}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const dirExists = await sshExecQuiet(
+    `[ -d "${projectDir}" ]`,
+    toSSHOptions(config)
+  );
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
@@ -712,11 +732,13 @@ async function stopService(
     process.exit(1);
   }
 
-  const fileExists = await sshExecQuiet(`[ -f "${composeFile}" ]`, {
-    host: config.vpsHost,
-    user: config.vpsUser,
-    agentForward: true,
-  });
+  const fileExists = await sshExecQuiet(
+
+    `[ -f "${composeFile}" ]`,
+
+    toSSHOptions(config)
+
+  );
 
   if (!fileExists.success) {
     log.error(`docker-compose.yml not found on VPS: ${composeFile}`);
@@ -729,11 +751,7 @@ async function stopService(
 
   const result = await sshExec(
     `cd "${projectDir}" && docker compose stop ${serviceName}`,
-    {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    }
+    toSSHOptions(config)
   );
 
   if (result.stdout) {
@@ -828,6 +846,14 @@ async function compose(): Promise<void> {
           usage();
         }
         await restartProject(commandArgs[0], config);
+        break;
+
+      case "update":
+        if (commandArgs.length < 1) {
+          log.error("Project name required");
+          usage();
+        }
+        await updateProject(commandArgs[0], config);
         break;
 
       case "exec":

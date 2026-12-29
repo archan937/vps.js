@@ -16,7 +16,6 @@ const NAME = /^[a-z0-9][\w-]*$/i;
 export const toSSHOptions = ({ vpsHost, vpsUser }: Vps): SSHOptions => ({
   host: vpsHost,
   user: vpsUser,
-  agentForward: true,
 });
 
 // Cache for remote HOME directory
@@ -30,11 +29,7 @@ export async function getComposeHome(config: {
   vpsUser: string;
 }): Promise<string> {
   if (!composeHomeCache) {
-    const result = await sshExecStdout("echo $HOME", {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    });
+    const result = await sshExecStdout("echo $HOME", toSSHOptions(config));
     composeHomeCache = filterMOTDFromOutput(result);
   }
   return composeHomeCache;

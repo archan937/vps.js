@@ -11,7 +11,7 @@ It is designed to be **idempotent**, **minimal**, and **safe to re-run**.
   - Disables password authentication
   - Enforces key-based login
 - Configures UFW firewall (OpenSSH allowed, all other inbound traffic denied)
-- Installs Docker, Docker Compose (latest), and LazyDocker
+- Installs Docker and Docker Compose from the packages of Docker, and LazyDocker after a check of its published checksum
 - Sets system timezone and enables NTP
 - Enables Fail2Ban and unattended security upgrades
 - Hardens Docker daemon (user namespace remap, log rotation)
@@ -33,11 +33,23 @@ Configure `bin/.env` accordingly and from your local machine, run the following 
 bin/provision
 ```
 
+Provisioning stops when another file of the provider would keep SSH open for more users or for passwords.
+
 After provisioning completes, log in as the new user:
 
 ```bash
 ssh SERVER
 ```
+
+### The identity of the server
+
+The first connection keeps the key of the server in `~/.ssh/known_hosts` on your computer. When another server answers later, every command stops with `REMOTE HOST IDENTIFICATION HAS CHANGED`. After you reinstall the VPS yourself, forget the old key once:
+
+```bash
+ssh-keygen -R <VPS_HOST>
+```
+
+Your SSH keys stay on your computer. Only `bin/git` lets the VPS use them, while it clones, pulls or checks out.
 
 ## Run a security audit against the provisioned VPS
 
@@ -89,9 +101,30 @@ Example:
 bin/compose exec myapp app bun --version
 ```
 
-A `bun` service runs in production. Every start installs the packages of `bun.lock` and then runs `bun run start`, so the app needs a `start` script in its `package.json`.
+### Install security updates
+
+Containers do not update themselves. Fetch the newest images and restart what is running with:
+
+```bash
+bin/compose update <project>
+bin/compose update caddy
+```
+
+This stays within the version in `docker-compose.yml`, such as MySQL 8.4. A service that is stopped stays stopped.
+
+### What a service gets
+
+A `bun` service runs in production, as your own user and without extra rights. Every start installs the packages of `bun.lock` and then runs `bun run start`, so the app needs a `start` script in its `package.json`.
 
 A `mysql` service gets its own random passwords. They are in `~/<project>/.env` on the VPS, and only your user can read that file.
+
+`bin/compose add` keeps the previous `docker-compose.yml` in `~/<project>/compose-backups`.
+
+### Projects made before these settings
+
+`docker-compose.yml` of an existing project does not change by itself. For a `bun` service, add `user` (the output of `id -u` and `id -g`, as `"1000:1000"`), `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]` and `HOME: "/tmp"` under `environment`, and remove the volume `/app/node_modules`. Remove the old folder `node_modules` of the app too, because it belongs to root.
+
+MySQL 8.0 gets no security updates since April 2026. Run `bin/backup create`, change the image to `mysql:8.4` and run `bin/compose up`. MySQL then converts its data, and there is no way back to 8.0 other than the backup.
 
 ## Lead a domain to an app
 
@@ -177,4 +210,13 @@ bin/git checkout myapp app main
 ## Notes
 
 - Root SSH login is disabled after provisioning.
-- Suited for Ubuntu 20.04 and 22.04 LTS
+- Suited for Ubuntu 20.04, 22.04 and 24.04 LTS
+
+## Tests
+
+```bash
+bun run test
+bun run test:server
+```
+
+`test:server` needs Docker. It provisions a fresh Ubuntu 24.04 and takes a few minutes.

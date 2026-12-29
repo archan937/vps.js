@@ -131,6 +131,7 @@ export interface DockerComposeService {
   init?: boolean;
   cap_drop?: string[];
   cap_add?: string[];
+  security_opt?: string[];
   working_dir?: string;
   volumes?: string[];
   command?: string | string[];

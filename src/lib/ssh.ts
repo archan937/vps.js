@@ -8,20 +8,12 @@ function buildSSHArgs(options: SSHOptions): string[] {
 
   // Base SSH options (matching audit script defaults)
   args.push("-o", "LogLevel=ERROR");
-  args.push("-o", "StrictHostKeyChecking=no");
-  args.push("-o", "UserKnownHostsFile=/dev/null");
+  args.push("-o", "StrictHostKeyChecking=accept-new");
 
   // Disable pseudo-terminal allocation to suppress MOTD and interactive prompts
   args.push("-T");
 
-  // Quiet mode - suppresses MOTD, banners, and most informational messages
-  // This is the standard SSH way to run non-interactive commands cleanly
-  args.push("-q");
-
-  // Agent forwarding (for compose script)
-  if (options.agentForward) {
-    args.push("-A");
-  }
+  args.push(options.agentForward ? "-A" : "-a");
 
   // Batch mode (non-interactive, no password prompts)
   if (options.batchMode) {
