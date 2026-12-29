@@ -115,76 +115,37 @@ grep -q "^$USERNAME ALL=(ALL) NOPASSWD:ALL" /etc/sudoers || \
 # ======================
 echo "[INFO] Hardening SSH..."
 SSH_CONFIG="/etc/ssh/sshd_config"
+SSH_SETTINGS="/etc/ssh/sshd_config.d"
 
-# Backup original config
-SSH_BACKUP="${SSH_CONFIG}.backup.$(date +%Y%m%d_%H%M%S)"
-cp "$SSH_CONFIG" "$SSH_BACKUP"
-
-# Function to set SSH option (handles commented lines and existing settings)
-set_ssh_option() {
-  local key="$1"
-  local value="$2"
-  
-  # Remove any existing line (commented or not) - handle various formats
-  # Match: #PasswordAuthentication, PasswordAuthentication, # PasswordAuthentication, etc.
-  sed -i "/^[[:space:]]*#*[[:space:]]*${key}[[:space:]]/Id" "$SSH_CONFIG"
-  
-  # Also check for case variations (though SSH config is case-insensitive, we want to clean it up)
-  sed -i "/^[[:space:]]*#*[[:space:]]*$(echo "$key" | tr '[:upper:]' '[:lower:]')[[:space:]]/Id" "$SSH_CONFIG"
-  sed -i "/^[[:space:]]*#*[[:space:]]*$(echo "$key" | tr '[:lower:]' '[:upper:]')[[:space:]]/Id" "$SSH_CONFIG"
-  
-  # Add the new setting at the end
-  echo "${key} ${value}" >> "$SSH_CONFIG"
+stop_unhardened() {
+  echo "[ERROR] $1"
+  echo "[ERROR] Provisioning stopped, because SSH is not secure yet."
+  exit 1
 }
 
-set_ssh_option "PermitRootLogin" "no"
-set_ssh_option "PasswordAuthentication" "no"
-set_ssh_option "ChallengeResponseAuthentication" "no"
-set_ssh_option "UseDNS" "no"
-set_ssh_option "AllowUsers" "$USERNAME"
-
-# Check for and remove any conflicting settings in sshd_config.d
-if [ -d /etc/ssh/sshd_config.d ]; then
-  echo "[INFO] Checking for override files in /etc/ssh/sshd_config.d..."
-  for override_file in /etc/ssh/sshd_config.d/*.conf; do
-    if [ -f "$override_file" ]; then
-      # Remove PasswordAuthentication from override files
-      sed -i "/^[[:space:]]*#*[[:space:]]*PasswordAuthentication[[:space:]]/Id" "$override_file" 2>/dev/null || true
-      sed -i "/^[[:space:]]*#*[[:space:]]*ChallengeResponseAuthentication[[:space:]]/Id" "$override_file" 2>/dev/null || true
-    fi
-  done
+mkdir -p "$SSH_SETTINGS" /run/sshd
+if ! grep -qiE "^[[:space:]]*Include[[:space:]]+$SSH_SETTINGS/\*\.conf" "$SSH_CONFIG"; then
+  sed -i "1i Include $SSH_SETTINGS/*.conf" "$SSH_CONFIG"
 fi
+cat > "$SSH_SETTINGS/00-vps.conf" <<EOF
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+ChallengeResponseAuthentication no
+UseDNS no
+AllowUsers $USERNAME
+EOF
 
-# Test SSH config before restart to avoid lockout
-echo "[INFO] Testing SSH configuration..."
-if sshd -t; then
-  echo "[INFO] SSH config test passed. Restarting SSH service..."
-  # Determine the correct service name
-  if systemctl list-units --type=service | grep -q "sshd.service"; then
-    systemctl restart sshd
-  elif systemctl list-units --type=service | grep -q "ssh.service"; then
-    systemctl restart ssh
-  else
-    # Fallback: try both
-    systemctl restart sshd 2>/dev/null || systemctl restart ssh
-  fi
-  echo "[INFO] SSH service restarted successfully"
-  
-  # Verify the settings were applied
-  echo "[INFO] Verifying SSH configuration..."
-  SSHD_TEST=$(sshd -T 2>/dev/null)
-  if echo "$SSHD_TEST" | grep -qi "^permitrootlogin no" && \
-     echo "$SSHD_TEST" | grep -qi "^passwordauthentication no" && \
-     echo "$SSHD_TEST" | grep -qi "^challengeresponseauthentication no"; then
-    echo "[OK] SSH hardening verified"
-  else
-    echo "[WARN] SSH config may not have applied correctly. Please verify manually."
-  fi
-else
-  echo "[ERROR] SSH config test failed. Restoring backup..."
-  cp "$SSH_BACKUP" "$SSH_CONFIG" 2>/dev/null || true
-  echo "[WARN] SSH config test failed. Skipping restart. Please fix manually."
+sshd -t || stop_unhardened "The SSH settings contain a mistake."
+SSH_ACTIVE="$(sshd -T)"
+for setting in "permitrootlogin no" "passwordauthentication no" "kbdinteractiveauthentication no"; do
+  grep -qix "$setting" <<< "$SSH_ACTIVE" || stop_unhardened "Another file in $SSH_SETTINGS overrules: $setting"
+done
+if [ "$(grep -i "^allowusers " <<< "$SSH_ACTIVE" | sort -u)" != "allowusers $USERNAME" ]; then
+  stop_unhardened "Another file in $SSH_SETTINGS lets more users in than $USERNAME."
 fi
+systemctl restart ssh 2>/dev/null || systemctl restart sshd
+echo "[OK] SSH hardening verified"
 
 # ======================
 # FIREWALL
@@ -291,7 +252,8 @@ https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" > "$DOCKER_L
 fi
 wait_for_apt
 apt-get update -y
-apt-get install -y docker-ce docker-ce-cli containerd.io
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+rm -f /usr/local/bin/docker-compose
 systemctl enable --now docker
 if ! id -nG "$USERNAME" | grep -qw docker; then
   usermod -aG docker "$USERNAME"
@@ -315,36 +277,34 @@ EOF
 fi
 
 # ======================
-# DOCKER COMPOSE
-# ======================
-echo "[INFO] Installing Docker Compose..."
-COMPOSE_BIN="/usr/local/bin/docker-compose"
-COMPOSE_VERSION="$(curl -s https://api.github.com/repos/docker/compose/releases/latest | grep tag_name | cut -d '"' -f4 | sed 's/^v//')"
-INSTALLED_VERSION=$($COMPOSE_BIN --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "")
-if [ ! -f "$COMPOSE_BIN" ] || [ "$INSTALLED_VERSION" != "$COMPOSE_VERSION" ]; then
-  curl -L "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-$(uname -s)-$(uname -m)" -o "$COMPOSE_BIN"
-  chmod +x "$COMPOSE_BIN"
-fi
-
-# ======================
 # LAZYDOCKER
 # ======================
 echo "[INFO] Installing LazyDocker..."
-LAZYDOCKER_BIN="/usr/local/bin/lazydocker"
-TMP_DIR=$(mktemp -d)
-LAZYDOCKER_URL=$(curl -s https://api.github.com/repos/jesseduffield/lazydocker/releases/latest \
-  | grep browser_download_url \
-  | grep "$(uname -s)_$(uname -m).tar.gz" \
-  | cut -d '"' -f4)
-if [ -n "$LAZYDOCKER_URL" ]; then
-  curl -L "$LAZYDOCKER_URL" -o "$TMP_DIR/lazydocker.tar.gz"
-  tar -xzf "$TMP_DIR/lazydocker.tar.gz" -C "$TMP_DIR"
-  mv "$TMP_DIR/lazydocker" "$LAZYDOCKER_BIN"
-  chmod +x "$LAZYDOCKER_BIN"
+LAZYDOCKER_VERSION="0.25.2"
+LAZYDOCKER_ARCH=""
+case "$(uname -m)" in
+  x86_64)
+    LAZYDOCKER_ARCH="x86_64"
+    LAZYDOCKER_SHA256="0d9dbfc26068b218e7ed84b104748cadc6e3cf733c0afd35465306fb39b9523c"
+    ;;
+  aarch64)
+    LAZYDOCKER_ARCH="arm64"
+    LAZYDOCKER_SHA256="005c38b685aaa557e7d646d83a3dadb5024340eeed8c6a2e1949eee6f530de23"
+    ;;
+esac
+if [ -n "$LAZYDOCKER_ARCH" ]; then
+  TMP_DIR=$(mktemp -d)
+  curl -fsSL "https://github.com/jesseduffield/lazydocker/releases/download/v${LAZYDOCKER_VERSION}/lazydocker_${LAZYDOCKER_VERSION}_Linux_${LAZYDOCKER_ARCH}.tar.gz" -o "$TMP_DIR/lazydocker.tar.gz"
+  if ! echo "$LAZYDOCKER_SHA256  $TMP_DIR/lazydocker.tar.gz" | sha256sum --check --quiet; then
+    echo "[ERROR] The download of LazyDocker is not the published one. Provisioning stopped."
+    exit 1
+  fi
+  tar -xzf "$TMP_DIR/lazydocker.tar.gz" -C "$TMP_DIR" lazydocker
+  install -o root -g root -m 755 "$TMP_DIR/lazydocker" /usr/local/bin/lazydocker
   rm -rf "$TMP_DIR"
   echo "[INFO] LazyDocker installed successfully."
 else
-  echo "[WARN] Could not determine LazyDocker download URL for $(uname -s)_$(uname -m)."
+  echo "[WARN] There is no LazyDocker for $(uname -m)."
 fi
 
 # ======================

@@ -24,3 +24,22 @@ test("warns about a database that is open to the internet", async () => {
     "[WARN] 1 internet-accessible service(s) listening on ports:",
   ]);
 });
+
+test.each([
+  ["no", "[OK] Challenge-response authentication disabled"],
+  [
+    "yes",
+    "[WARN] Challenge-response authentication enabled (should be 'no')",
+  ],
+])(
+  "sees whether Ubuntu 24.04 asks for a password another way: %s",
+  async (value, message) => {
+    const vps = await startVps();
+    await vps.write("sshd", `kbdinteractiveauthentication ${value}\n`);
+    const { output } = await vps.run("audit");
+
+    expect(
+      output.split("\n").filter((line) => /^\[\w+\] Challenge/.test(line)),
+    ).toEqual([message]);
+  },
+);

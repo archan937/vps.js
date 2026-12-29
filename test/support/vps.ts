@@ -17,6 +17,11 @@ case "$*" in
   "network inspect web") [ -f "$FAKE_HOME/network-web" ] ;;
   "network create "*) touch "$FAKE_HOME/network-web" ;;
   "compose ps -q "*) [ ! -f "$FAKE_HOME/running/$project/$service" ] || echo 3f2a ;;
+  "compose ps --services --status running") ls "$FAKE_HOME/running/$project" 2>/dev/null || true ;;
+  "compose pull "*) cp "$FAKE_HOME/registry" "$FAKE_HOME/pulled" ;;
+  "compose up -d --wait --wait-timeout 120 "*)
+    [ ! -f "$FAKE_HOME/crashes" ] || exit 1
+    for name in "\${@:7}"; do [ ! -f "$FAKE_HOME/pulled" ] || cp "$FAKE_HOME/pulled" "$FAKE_HOME/running/$project/$name"; done ;;
   "compose up -d --wait") [ -f "$FAKE_HOME/network-web" ] ;;
   "compose up -d") mkdir -p "$FAKE_HOME/running/$project" && cp docker-compose.yml "$FAKE_HOME/running/$project/app" ;;
   "compose up -d "*) mkdir -p "$FAKE_HOME/running/$project" && cp docker-compose.yml "$FAKE_HOME/running/$project/$service" ;;
@@ -26,7 +31,10 @@ case "$*" in
 esac
 `,
   sudo: `#!/bin/bash
-[ "$1" != "ss" ] || cat "$FAKE_HOME/listening"
+case "$1" in
+  ss) cat "$FAKE_HOME/listening" ;;
+  sshd) cat "$FAKE_HOME/sshd" ;;
+esac
 `,
   crontab: `#!/bin/bash
 if [ "$1" = "-l" ]; then cat "$FAKE_HOME/crontab" 2>/dev/null; else cat > "$FAKE_HOME/crontab"; fi
@@ -40,13 +48,17 @@ export interface Outcome {
 
 export interface Vps {
   home: string;
+  programs: string;
   run: (...args: string[]) => Promise<Outcome>;
   read: (path: string) => Promise<string>;
   write: (path: string, content: string) => Promise<void>;
   readAll: () => Promise<Record<string, string>>;
 }
 
-export const startVps = async (): Promise<Vps> => {
+export const startVps = async (
+  user = "tester",
+  env: Record<string, string> = {}
+): Promise<Vps> => {
   const folder = await mkdtemp(join(tmpdir(), "vps-"));
   const home = join(folder, "home");
   const programs = join(folder, "programs");
@@ -61,6 +73,7 @@ export const startVps = async (): Promise<Vps> => {
 
   return {
     home,
+    programs,
     read,
     write: async (path, content) => {
       await mkdir(dirname(join(home, path)), { recursive: true });
@@ -85,8 +98,9 @@ export const startVps = async (): Promise<Vps> => {
           PATH: `${programs}:/usr/bin:/bin`,
           FAKE_HOME: home,
           VPS_HOST: "vps.test",
-          VPS_USER: "tester",
+          VPS_USER: user,
           NO_COLOR: "1",
+          ...env,
         },
         stdout: "pipe",
         stderr: "pipe",

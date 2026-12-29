@@ -223,6 +223,7 @@ async function audit(): Promise<void> {
       checkPass("SSH connection successful");
     } else {
       checkFail(`Cannot SSH into ${config.vpsUser}@${config.vpsHost}`);
+      log.raw(testResult.stderr);
       process.exit(1);
     }
   } catch (error) {
@@ -246,7 +247,7 @@ fi
 
 PERMIT_ROOT=$(echo "$SSHD_CONF" | grep -i "^permitrootlogin" | awk '{print $2}' || echo "unknown")
 PASSWORD_AUTH=$(echo "$SSHD_CONF" | grep -i "^passwordauthentication" | awk '{print $2}' || echo "unknown")
-CHALLENGE_RESP=$(echo "$SSHD_CONF" | grep -i "^challengeresponseauthentication" | awk '{print $2}' || echo "unknown")
+CHALLENGE_RESP=$(echo "$SSHD_CONF" | grep -iE "^(kbdinteractive|challengeresponse)authentication" | awk '{print $2}' | sort -r | head -1 || echo "unknown")
 ALLOW_USERS=$(echo "$SSHD_CONF" | grep -i "^allowusers" | awk '{print $2}' || echo "not set")
 USE_DNS=$(echo "$SSHD_CONF" | grep -i "^usedns" | awk '{print $2}' || echo "unknown")
 
