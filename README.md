@@ -126,6 +126,22 @@ A `mysql` service gets its own random passwords. They are in `~/<project>/.env` 
 
 MySQL 8.0 gets no security updates since April 2026. Run `bin/backup create`, change the image to `mysql:8.4` and run `bin/compose up`. MySQL then converts its data, and there is no way back to 8.0 other than the backup.
 
+## Upload what you built
+
+Build the app on your computer and send only the result, so that the VPS needs no memory for it:
+
+```bash
+bin/upload <project> <alias> <folder> <path>...
+```
+
+Example:
+
+```bash
+bin/upload myapp app ~/Sources/myapp dist
+```
+
+Every path in the folder of the app replaces the same path of the app on the VPS. When the upload breaks off, the previous version stays.
+
 ## Lead a domain to an app
 
 Let the DNS records of the domain point to the VPS first. Then run:

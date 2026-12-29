@@ -133,6 +133,35 @@ export async function sshDownload(
   }
 }
 
+export async function sshUpload(
+  folder: string,
+  paths: string[],
+  command: string,
+  options: SSHOptions
+): Promise<void> {
+  const pack = Bun.spawn(
+    ["tar", "--no-xattrs", "-czf", "-", "-C", folder, "--", ...paths],
+    {
+      env: { ...process.env, COPYFILE_DISABLE: "1" },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    }
+  );
+  const unpack = Bun.spawn(["ssh", ...buildSSHArgs(options), command], {
+    stdin: pack.stdout,
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const errors = await Promise.all(
+    [pack, unpack].map(({ stderr }) => new Response(stderr).text())
+  );
+  const exitCodes = await Promise.all([pack.exited, unpack.exited]);
+  if (exitCodes.some((exitCode) => exitCode !== 0)) {
+    throw new Error(`Upload failed: ${errors.join("").trim()}`);
+  }
+}
+
 /**
  * Check if SSH connection is possible
  */
