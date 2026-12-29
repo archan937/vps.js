@@ -1,15 +1,4 @@
 /**
- * VPS Configuration loaded from .env file
- */
-export interface VPSConfig {
-  vpsHost: string;
-  vpsUser: string;
-  vpsHostname?: string;
-  vpsTimezone?: string;
-  vpsSshPubkey?: string;
-}
-
-/**
  * SSH execution options
  */
 export interface SSHOptions {
@@ -89,15 +78,6 @@ export interface ComposeProject {
   name: string;
   directory: string;
   composeFile: string;
-}
-
-/**
- * Provisioning configuration
- */
-export interface ProvisionConfig {
-  username: string;
-  hostname: string;
-  timezone: string;
 }
 
 /**

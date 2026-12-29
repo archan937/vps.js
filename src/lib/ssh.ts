@@ -1,5 +1,15 @@
 import type { SSHOptions, SSHResult } from "./types.js";
 
+const UNKNOWN_HOST = /No .* host key is known for/;
+
+const explainUnknownHost = (
+  stderr: string,
+  { user, host }: SSHOptions
+): string =>
+  UNKNOWN_HOST.test(stderr)
+    ? `This computer does not know ${host}. If it is your server, log in to it yourself once: ssh ${user}@${host}`
+    : stderr;
+
 /**
  * Build SSH command arguments from options
  */
@@ -8,7 +18,7 @@ function buildSSHArgs(options: SSHOptions): string[] {
 
   // Base SSH options (matching audit script defaults)
   args.push("-o", "LogLevel=ERROR");
-  args.push("-o", "StrictHostKeyChecking=accept-new");
+  args.push("-o", "StrictHostKeyChecking=yes");
 
   // Disable pseudo-terminal allocation to suppress MOTD and interactive prompts
   args.push("-T");
@@ -74,7 +84,7 @@ export async function sshExec(
 
     return {
       stdout: stdout.trim(),
-      stderr: stderr.trim(),
+      stderr: explainUnknownHost(stderr.trim(), options),
       exitCode,
       success: exitCode === 0,
     };

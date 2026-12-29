@@ -6,8 +6,8 @@ import { startVps, type Vps } from "../support/vps.ts";
 
 test("starts a Bun app in production, with the packages of its lockfile", async () => {
   const vps = await startVps();
-  await vps.run("compose", "init", "party");
-  await vps.run("compose", "add", "party", "bun", "app");
+  await vps.run("init");
+  await vps.run("add", "bun", "app");
 
   expect(yaml.parse(await vps.read("party/docker-compose.yml"))).toEqual({
     services: {
@@ -38,9 +38,9 @@ test("starts a Bun app in production, with the packages of its lockfile", async 
 
 test("gives every MySQL its own secret passwords, outside the compose file", async () => {
   const vps = await startVps();
-  await vps.run("compose", "init", "party");
-  const { output } = await vps.run("compose", "add", "party", "mysql", "db");
-  await vps.run("compose", "add", "party", "mysql", "stats-db");
+  await vps.run("init");
+  const { output } = await vps.run("add", "mysql", "db");
+  await vps.run("add", "mysql", "stats-db");
 
   const { services } = yaml.parse(await vps.read("party/docker-compose.yml"));
   expect(services.db.image).toBe("mysql:8.4");
@@ -68,9 +68,9 @@ test("gives every MySQL its own secret passwords, outside the compose file", asy
 
 test("keeps the passwords of a database that is added again", async () => {
   const vps = await startVps();
-  await vps.run("compose", "init", "party");
+  await vps.run("init");
   await vps.write("party/.env", "DB_ROOT_PASSWORD=old\nDB_PASSWORD=older\n");
-  await vps.run("compose", "add", "party", "mysql", "db");
+  await vps.run("add", "mysql", "db");
 
   expect(await vps.read("party/.env")).toBe(
     "DB_ROOT_PASSWORD=old\nDB_PASSWORD=older\n",
@@ -79,9 +79,9 @@ test("keeps the passwords of a database that is added again", async () => {
 
 test("keeps the compose file from before a change, for its owner only", async () => {
   const vps = await startVps();
-  await vps.run("compose", "init", "party");
+  await vps.run("init");
   const before = await vps.read("party/docker-compose.yml");
-  await vps.run("compose", "add", "party", "bun", "app");
+  await vps.run("add", "bun", "app");
 
   const [name = "", ...others] = await readdir(join(vps.home, "party/compose-backups"));
   expect(others).toEqual([]);
@@ -92,7 +92,7 @@ test("keeps the compose file from before a change, for its owner only", async ()
 
 const startOldParty = async (...services: string[]): Promise<Vps> => {
   const vps = await startVps();
-  await vps.run("compose", "init", "party");
+  await vps.run("init");
   for (const service of services) {
     await vps.write(`running/party/${service}`, "old version");
   }
@@ -103,7 +103,7 @@ test("updates the services that are running", async () => {
   const vps = await startOldParty("app", "db");
   await vps.write("registry", "new version");
 
-  expect(await vps.run("compose", "update", "party")).toEqual({
+  expect(await vps.run("update")).toEqual({
     exitCode: 0,
     output: "[OK] Up to date and running: app, db\n",
   });
@@ -118,7 +118,7 @@ test("starts nothing when a project that is stopped is updated", async () => {
   await vps.write("registry", "new version");
   const before = await vps.readAll();
 
-  expect(await vps.run("compose", "update", "party")).toEqual({
+  expect(await vps.run("update")).toEqual({
     exitCode: 0,
     output: "[INFO] Nothing of party is running, so there is nothing to update\n",
   });
@@ -127,7 +127,7 @@ test("starts nothing when a project that is stopped is updated", async () => {
 
 test("leaves the old version running when the new one cannot be fetched", async () => {
   const vps = await startOldParty("app");
-  const { exitCode, output } = await vps.run("compose", "update", "party");
+  const { exitCode, output } = await vps.run("update");
 
   expect([exitCode, output.includes("[OK]")]).toEqual([1, false]);
   expect(await vps.read("running/party/app")).toBe("old version");
@@ -137,7 +137,16 @@ test("reports a new version that does not stay up", async () => {
   const vps = await startOldParty("app");
   await vps.write("registry", "new version");
   await vps.write("crashes", "");
-  const { exitCode, output } = await vps.run("compose", "update", "party");
+  const { exitCode, output } = await vps.run("update");
 
   expect([exitCode, output.includes("[OK]")]).toEqual([1, false]);
+});
+
+test("adds a service with any name, also one that JavaScript knows", async () => {
+  const vps = await startVps();
+  await vps.run("init");
+  await vps.run("add", "bun", "constructor");
+
+  const { services } = yaml.parse(await vps.read("party/docker-compose.yml"));
+  expect(Object.keys(services)).toEqual(["constructor"]);
 });

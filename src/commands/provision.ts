@@ -1,100 +1,73 @@
-#!/usr/bin/env bun
-import { loadProvisionConfig } from "../lib/config.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import type { Command } from "../lib/command.js";
 import { log } from "../lib/logger.js";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
-import { homedir } from "os";
-import { existsSync } from "fs";
+import type { Project } from "../lib/project.js";
 
-/**
- * Main provisioning function
- */
-async function provision(): Promise<void> {
-  const config = await loadProvisionConfig();
+const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i;
+const TIMEZONE = /^[\w+-]+(\/[\w+-]+)*$/;
+const SCRIPT = join(import.meta.dir, "provision-remote.sh");
 
-  if (!config.vpsSshPubkey) {
-    log.error("VPS_SSH_PUBKEY is required. Set VPS_SSH_PUBKEY in .env file.");
-    process.exit(1);
+const readOptions = (args: string[]) => {
+  const { hostname = "", timezone = "", key = "" } = parseArgs({
+    args,
+    options: {
+      hostname: { type: "string" },
+      timezone: { type: "string" },
+      key: { type: "string" },
+    },
+  }).values;
+  if (!HOSTNAME.test(hostname)) {
+    throw new Error(`Not a hostname: ${hostname}`);
+  }
+  if (!TIMEZONE.test(timezone)) {
+    throw new Error(`Not a timezone: ${timezone}`);
+  }
+  if (!existsSync(key)) {
+    throw new Error(`There is no key ${key}`);
+  }
+  if (!key.endsWith(".pub")) {
+    throw new Error(`Not a public key: ${key}`);
+  }
+  return { hostname, timezone, key };
+};
+
+const provision = async (
+  args: string[],
+  { vpsHost, vpsUser }: Project
+): Promise<void> => {
+  const { hostname, timezone, key } = readOptions(args);
+  const root = `root@${vpsHost}`;
+
+  log.info(`Copying your SSH key to ${root}...`);
+  const copy = Bun.spawn(
+    ["ssh-copy-id", "-o", "ForwardAgent=no", "-i", key, root],
+    { stdin: "inherit", stdout: "inherit", stderr: "inherit" }
+  );
+  if ((await copy.exited) !== 0) {
+    throw new Error("Failed to copy SSH key to root");
   }
 
-  log.info(`Connecting to VPS: ${config.vpsHost}`);
   log.info("Executing provisioning script on VPS...");
-
-  // Find provision-remote.sh script in the same directory
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = dirname(__filename);
-  const remoteScriptPath = join(__dirname, "provision-remote.sh");
-
-  // Check if remote script exists
-  const remoteScriptFile = Bun.file(remoteScriptPath);
-  if (!(await remoteScriptFile.exists())) {
-    log.error(`Provisioning script not found: ${remoteScriptPath}`);
-    process.exit(1);
-  }
-
-  // Read the remote script
-  const remoteScript = await remoteScriptFile.text();
-
-  // Copy SSH key to root
-  log.info("Copying SSH key to root...");
-
-  // Expand ~ to home directory
-  let sshKeyPath = config.vpsSshPubkey;
-  if (sshKeyPath.startsWith("~/")) {
-    sshKeyPath = join(homedir(), sshKeyPath.slice(2));
-  } else if (sshKeyPath === "~") {
-    sshKeyPath = homedir();
-  }
-
-  // Check if the SSH key file exists
-  if (!existsSync(sshKeyPath)) {
-    log.error(`SSH public key file not found: ${sshKeyPath}`);
-    log.error(`Original path from config: ${config.vpsSshPubkey}`);
-    process.exit(1);
-  }
-
-  const sshCopyId = Bun.spawn(
-    ["ssh-copy-id", "-i", sshKeyPath, `root@${config.vpsHost}`],
-    {
-      stdout: "inherit",
-      stderr: "inherit",
-    }
+  const setUp = Bun.spawn(
+    [
+      "ssh",
+      "-a",
+      root,
+      `VPS_USER=${vpsUser} VPS_HOSTNAME=${hostname} VPS_TIMEZONE=${timezone} bash -s`,
+    ],
+    { stdin: Bun.file(SCRIPT), stdout: "inherit", stderr: "inherit" }
   );
-
-  const sshCopyIdExitCode = await sshCopyId.exited;
-  if (sshCopyIdExitCode !== 0) {
-    log.error("Failed to copy SSH key to root");
-    process.exit(1);
+  if ((await setUp.exited) !== 0) {
+    throw new Error("Provisioning failed");
   }
+};
 
-  // Execute remote script with environment variables
-  const envVars = `VPS_USER=${config.username} VPS_HOSTNAME=${config.hostname} VPS_TIMEZONE=${config.timezone}`;
-  const sshCommand = `${envVars} bash -s`;
-
-  log.info("Executing provisioning script on remote server...");
-
-  const ssh = Bun.spawn(["ssh", `root@${config.vpsHost}`, sshCommand], {
-    stdin: "pipe",
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-
-  ssh.stdin.write(remoteScript);
-  ssh.stdin.end();
-
-  const exitCode = await ssh.exited;
-  if (exitCode !== 0) {
-    log.error("Provisioning failed");
-    process.exit(1);
-  }
-}
-
-// Run provisioning
-provision().catch((error) => {
-  log.error(
-    `Provisioning failed: ${
-      error instanceof Error ? error.message : String(error)
-    }`
-  );
-  process.exit(1);
-});
+export const provisionCommands: Command[] = [
+  {
+    usage: "provision --hostname <name> --timezone <zone> --key <file>",
+    about: "Set up and secure a new VPS",
+    run: provision,
+  },
+];

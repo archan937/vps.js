@@ -1,6 +1,6 @@
-#!/usr/bin/env bun
-import { loadVPSConfig, getConfigWithOverrides } from "../lib/config";
+import type { Command } from "../lib/command";
 import { log } from "../lib/logger";
+import type { Project } from "../lib/project";
 import { sshExec, filterMOTDFromOutput } from "../lib/ssh";
 import type { AuditResults, SSHConfig, ExposedPort } from "../lib/types";
 
@@ -157,25 +157,7 @@ function parseListeningPorts(ssOutput: string): {
 /**
  * Main audit function
  */
-async function audit(): Promise<void> {
-  const args = process.argv.slice(2);
-  const user = args[0];
-  const host = args[1];
-
-  // Load config and allow command-line overrides
-  const baseConfig = await loadVPSConfig();
-  const config = getConfigWithOverrides(baseConfig, {
-    vpsUser: user || baseConfig.vpsUser,
-    vpsHost: host || baseConfig.vpsHost,
-  });
-
-  if (!config.vpsUser || !config.vpsHost) {
-    log.error(
-      "SSH user and host are required. Set VPS_USER and VPS_HOST in .env or pass as arguments."
-    );
-    process.exit(1);
-  }
-
+async function audit(config: Project): Promise<void> {
   const results: AuditResults = {
     passed: 0,
     failed: 0,
@@ -754,10 +736,10 @@ systemctl is-active --quiet ntp 2>/dev/null && echo "NTP_ACTIVE" || echo "NTP_IN
   }
 }
 
-// Run audit
-audit().catch((error) => {
-  log.error(
-    `Audit failed: ${error instanceof Error ? error.message : String(error)}`
-  );
-  process.exit(1);
-});
+export const auditCommands: Command[] = [
+  {
+    usage: "audit",
+    about: "Check the security of the VPS",
+    run: (_, project) => audit(project),
+  },
+];

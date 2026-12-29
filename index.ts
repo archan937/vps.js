@@ -1,77 +1,55 @@
-#!/usr/bin/env bun
+import { auditCommands } from "./src/commands/audit.js";
+import { backupCommands } from "./src/commands/backup.js";
+import { composeCommands } from "./src/commands/compose.js";
+import { domainCommands } from "./src/commands/domain.js";
+import { gitCommands } from "./src/commands/git.js";
+import { provisionCommands } from "./src/commands/provision.js";
+import { uploadCommands } from "./src/commands/upload.js";
+import { checkArguments, type Command } from "./src/lib/command.js";
+import { log } from "./src/lib/logger.js";
+import { readProject } from "./src/lib/project.js";
 
-/**
- * Main CLI entry point for vps.js
- * Routes subcommands to their respective command handlers
- */
-async function main() {
-  const args = process.argv.slice(2);
+const GROUPS = ["git", "domain", "backup"];
 
-  if (args.length === 0) {
-    console.error("Usage: vps <command> [arguments]");
-    console.error("\nAvailable commands:");
-    console.error("  git        Git repository management");
-    console.error("  audit      Security audit");
-    console.error("  compose    Docker Compose management");
-    console.error("  domain     Domains and their https certificates");
-    console.error("  upload     Upload what you built to an app");
-    console.error("  backup     Database backups");
-    console.error("  provision  Provision a new VPS");
-    process.exit(1);
-  }
+const COMMANDS: Command[] = [
+  ...provisionCommands,
+  ...auditCommands,
+  ...composeCommands,
+  ...gitCommands,
+  ...uploadCommands,
+  ...domainCommands,
+  ...backupCommands,
+];
 
-  const command = args[0];
-  const commandArgs = args.slice(1);
+const CONTROL_CHARACTERS = /[^\P{Cc}\n\t]/gu;
 
-  const originalArgv = process.argv;
-  process.argv = [process.argv[0], process.argv[1], ...commandArgs];
+const toName = (words: string[]): string =>
+  words.slice(0, GROUPS.includes(words[0] ?? "") ? 2 : 1).join(" ");
 
-  try {
-    switch (command) {
-      case "git":
-        await import("./src/commands/git.js");
-        break;
-      case "audit":
-        await import("./src/commands/audit.js");
-        break;
-      case "compose":
-        await import("./src/commands/compose.js");
-        break;
-      case "domain":
-        await import("./src/commands/domain.js");
-        break;
-      case "upload":
-        await import("./src/commands/upload.js");
-        break;
-      case "backup":
-        await import("./src/commands/backup.js");
-        break;
-      case "provision":
-        await import("./src/commands/provision.js");
-        break;
-      default:
-        console.error(`Unknown command: ${command}`);
-        console.error("Available commands: git, audit, compose, domain, upload, backup, provision");
-        process.exit(1);
-    }
-  } catch (error) {
-    console.error(
-      `Command failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    );
-    if (error instanceof Error && error.stack) {
-      console.error(error.stack);
-    }
-    process.exit(1);
-  } finally {
-    process.argv = originalArgv;
-  }
-}
+const showCommands = (): void => {
+  const width = Math.max(...COMMANDS.map(({ usage }) => usage.length));
+  log.raw("Usage, in a project with a .vps:\n");
+  COMMANDS.forEach(({ usage, about }) => {
+    log.raw(`  vps ${usage.padEnd(width)}  ${about}`);
+  });
+};
 
-main().catch((error) => {
-  console.error(
-    `CLI failed: ${error instanceof Error ? error.message : String(error)}`
+const runCommand = async (words: string[]): Promise<void> => {
+  const name = toName(words);
+  const command = COMMANDS.find(
+    ({ usage }) => toName(usage.split(" ")) === name
   );
+  if (command === undefined) {
+    showCommands();
+    process.exit(1);
+  }
+  const args = words.slice(name.split(" ").length);
+  checkArguments(name, command, args);
+  await command.run(args, await readProject());
+};
+
+runCommand(process.argv.slice(2)).catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  log.error(message.replace(CONTROL_CHARACTERS, ""));
   process.exit(1);
 });

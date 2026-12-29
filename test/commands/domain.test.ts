@@ -4,13 +4,13 @@ import { startVps, type Vps } from "../support/vps.ts";
 
 const startParty = async (): Promise<Vps> => {
   const vps = await startVps();
-  await vps.run("compose", "init", "party");
-  await vps.run("compose", "add", "party", "bun", "app");
+  await vps.run("init");
+  await vps.run("add", "bun", "app");
   return vps;
 };
 
 const addDomain = (vps: Vps, target = "app:4100") =>
-  vps.run("domain", "add", "party", target, "https://party.test", "me@party.test");
+  vps.run("domain", "add", target, "https://party.test", "me@party.test");
 
 test("serves an app over https on its domain", async () => {
   const vps = await startParty();
@@ -57,7 +57,7 @@ test("serves an app over https on its domain", async () => {
 
 test("lets Caddy reach the app and nothing else of the project", async () => {
   const vps = await startParty();
-  await vps.run("compose", "add", "party", "mysql", "db");
+  await vps.run("add", "mysql", "db");
   await addDomain(vps);
 
   const { services, networks } = yaml.parse(
@@ -75,7 +75,7 @@ test("lets Caddy reach the app and nothing else of the project", async () => {
 
 test("lets Caddy reach an app that was already running", async () => {
   const vps = await startParty();
-  await vps.run("compose", "up", "party");
+  await vps.run("up");
   await addDomain(vps);
 
   const { services } = yaml.parse(await vps.read("running/party/app"));
@@ -95,7 +95,7 @@ test("does not start an app that is not running", async () => {
 
 test("leaves out the certificate for a domain on http", async () => {
   const vps = await startParty();
-  await vps.run("domain", "add", "party", "app:4100", "http://party.test");
+  await vps.run("domain", "add", "app:4100", "http://party.test");
 
   expect(await vps.read("caddy/config/sites/party.test.caddy")).toBe(
     "http://party.test {\n\tencode\n\treverse_proxy app:4100\n}\n",
@@ -105,7 +105,7 @@ test("leaves out the certificate for a domain on http", async () => {
 test("lists the domains and forgets a removed one", async () => {
   const vps = await startParty();
   await addDomain(vps);
-  await vps.run("domain", "add", "party", "app:4100", "http://fun.party.test");
+  await vps.run("domain", "add", "app:4100", "http://fun.party.test");
   const before = await vps.run("domain", "list");
   const removed = await vps.run("domain", "remove", "party.test");
   const after = await vps.run("domain", "list");
@@ -128,33 +128,28 @@ test("says so when there are no domains", async () => {
 test.each([
   [
     "an address with something else in it",
-    ["party", "app:4100", "https://party.test/{evil}"],
+    ["app:4100", "https://party.test/{evil}"],
     "[ERROR] Not a web address: https://party.test/{evil}\n",
   ],
   [
     "an email address with something else in it",
-    ["party", "app:4100", "https://party.test", "me@party.test {"],
+    ["app:4100", "https://party.test", "me@party.test {"],
     "[ERROR] Not an email address: me@party.test {\n",
   ],
   [
     "an app without a port",
-    ["party", "app", "https://party.test"],
+    ["app", "https://party.test"],
     "[ERROR] Not a service with its port, such as app:3000: app\n",
   ],
   [
-    "a project name that leaves its folder",
-    ["../party", "app:4100", "https://party.test"],
-    "[ERROR] Not a project name: ../party\n",
-  ],
-  [
-    "an unknown project",
-    ["picnic", "app:4100", "https://party.test"],
-    "[ERROR] There is no project picnic on the VPS\n",
-  ],
-  [
     "an unknown service",
-    ["party", "web:4100", "https://party.test"],
+    ["web:4100", "https://party.test"],
     "[ERROR] Project party has no service web\n",
+  ],
+  [
+    "a service that only sounds known",
+    ["constructor:4100", "https://party.test"],
+    "[ERROR] Project party has no service constructor\n",
   ],
 ])("refuses %s and changes nothing", async (_, args, message) => {
   const vps = await startParty();
@@ -169,7 +164,7 @@ test.each([
 
 test("does not take a domain away from another app", async () => {
   const vps = await startParty();
-  await vps.run("compose", "add", "party", "bun", "blog");
+  await vps.run("add", "bun", "blog");
   await addDomain(vps);
   const { exitCode, output } = await addDomain(vps, "blog:3000");
 
@@ -197,4 +192,17 @@ test("refuses to remove an unknown domain", async () => {
     exitCode: 1,
     output: "[ERROR] party.test is not a domain of this VPS\n",
   });
+});
+
+test("updates Caddy, which serves every project", async () => {
+  const vps = await startParty();
+  await addDomain(vps);
+  await vps.write("running/caddy/caddy", "old version");
+  await vps.write("registry", "new version");
+
+  expect(await vps.run("domain", "update")).toEqual({
+    exitCode: 0,
+    output: "[OK] Up to date and running: caddy\n",
+  });
+  expect(await vps.read("running/caddy/caddy")).toBe("new version");
 });

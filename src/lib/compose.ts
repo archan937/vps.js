@@ -4,6 +4,7 @@ import {
   sshExecStdout,
   filterMOTDFromOutput,
 } from "./ssh.js";
+import { log } from "./logger.js";
 import type { DockerComposeConfig, SSHOptions } from "./types.js";
 
 export interface Vps {
@@ -12,6 +13,14 @@ export interface Vps {
 }
 
 const NAME = /^[a-z0-9][\w-]*$/i;
+const UPDATE_SECONDS = 120;
+
+export const hasService = (
+  { services }: DockerComposeConfig,
+  service: string
+): boolean => Object.hasOwn(services ?? {}, service);
+
+export const isName = (name: string): boolean => NAME.test(name);
 
 export const toSSHOptions = ({ vpsHost, vpsUser }: Vps): SSHOptions => ({
   host: vpsHost,
@@ -166,7 +175,7 @@ function toComposeYaml(composeConfig: DockerComposeConfig): string {
 }
 
 export async function getProjectDir(project: string, vps: Vps): Promise<string> {
-  if (!NAME.test(project)) {
+  if (!isName(project)) {
     throw new Error(`Not a project name: ${project}`);
   }
   return `${await getComposeHome(vps)}/${project}`;
@@ -196,4 +205,27 @@ export async function writeCompose(
     toSSHOptions(vps),
     toComposeYaml(composeConfig)
   );
+}
+
+/**
+ * Fetch the newest versions of the images and restart what changed
+ */
+export async function updateProject(project: string, vps: Vps): Promise<void> {
+  await readCompose(project, vps);
+  const inProject = `cd "${await getProjectDir(project, vps)}" &&`;
+  const running = await sshExecStdout(
+    `${inProject} docker compose ps --services --status running`,
+    toSSHOptions(vps)
+  );
+  if (running === "") {
+    log.info(`Nothing of ${project} is running, so there is nothing to update`);
+    return;
+  }
+  const services = running.split("\n").sort();
+  const names = services.join(" ");
+  await sshExecStdout(
+    `${inProject} docker compose pull ${names} && docker compose up -d --wait --wait-timeout ${UPDATE_SECONDS} ${names}`,
+    toSSHOptions(vps)
+  );
+  log.ok(`Up to date and running: ${services.join(", ")}`);
 }

@@ -1,5 +1,4 @@
-#!/usr/bin/env bun
-import { loadAndValidateVPSConfig } from "../lib/config.js";
+import type { Command } from "../lib/command.js";
 import { log } from "../lib/logger.js";
 import {
   sshExec,
@@ -9,11 +8,10 @@ import {
 } from "../lib/ssh.js";
 import {
   getComposeHome,
-  getProjectDir,
-  readCompose,
+  hasService,
   toSSHOptions,
+  updateProject,
   writeCompose,
-  type Vps,
 } from "../lib/compose.js";
 import { keepSecrets } from "../lib/secrets.js";
 import type {
@@ -21,45 +19,6 @@ import type {
   DockerComposeService,
 } from "../lib/types.js";
 import yaml from "yaml";
-
-const UPDATE_SECONDS = 120;
-
-/**
- * Print usage information
- */
-function usage(): void {
-  log.raw(`Usage: bin/compose <command> [arguments]
-
-Environment Variables:
-  VPS_HOST          VPS hostname or IP (required)
-  VPS_USER          VPS username (required)
-
-Commands:
-  init <name>                    Initialize a new docker-compose project
-  add <project> <type> <alias>   Add a container to a project
-                                 Types: bun, mysql
-  up <project>                   Start a docker-compose project
-  down <project>                 Stop and remove a docker-compose project
-  restart <project>              Restart a docker-compose project
-  update <project>               Fetch security updates for what is running
-  start <project> <service>      Start a specific service/container
-  stop <project> <service>       Stop a specific service/container
-  exec <project> <alias> <cmd>   Execute a command in a container
-
-Examples:
-  export VPS_HOST=192.168.1.100
-  bin/compose init myapp
-  bin/compose add myapp bun app
-  bin/compose add myapp mysql db
-  bin/compose up myapp
-  bin/compose start myapp app
-  bin/compose stop myapp app
-  bin/compose exec myapp app bun install
-  bin/compose down myapp
-  bin/compose restart myapp
-  bin/compose update myapp`);
-  process.exit(1);
-}
 
 /**
  * Get Bun service configuration as an object
@@ -142,11 +101,6 @@ async function initProject(
   projectName: string,
   config: { vpsHost: string; vpsUser: string }
 ): Promise<void> {
-  if (!projectName) {
-    log.error("Project name is required");
-    usage();
-  }
-
   const composeHome = await getComposeHome(config);
   const projectDir = `${composeHome}/${projectName}`;
 
@@ -180,7 +134,7 @@ async function initProject(
 
   log.ok(`Project initialized on VPS at: ${projectDir}`);
   log.info(
-    `You can now add services using: bin/compose add ${projectName} <type> <alias>`
+    "You can now add services using: vps add <type> <service>"
   );
 }
 
@@ -193,11 +147,6 @@ async function addService(
   alias: string,
   config: { vpsHost: string; vpsUser: string }
 ): Promise<void> {
-  if (!projectName || !serviceType || !alias) {
-    log.error("Project name, service type, and alias are required");
-    usage();
-  }
-
   const composeHome = await getComposeHome(config);
   const projectDir = `${composeHome}/${projectName}`;
   const composeFile = `${projectDir}/docker-compose.yml`;
@@ -210,7 +159,7 @@ async function addService(
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
-    log.info(`Initialize it first with: bin/compose init ${projectName}`);
+    log.info("Initialize it first with: vps init");
     process.exit(1);
   }
 
@@ -255,7 +204,7 @@ async function addService(
   }
 
   // Check if service already exists
-  if (composeConfig.services[alias]) {
+  if (hasService(composeConfig, alias)) {
     log.warn(`Service '${alias}' already exists in docker-compose.yml`);
     process.exit(1);
   }
@@ -346,11 +295,6 @@ async function execProject(
   command: string,
   config: { vpsHost: string; vpsUser: string }
 ): Promise<void> {
-  if (!projectName || !alias || !command) {
-    log.error("Project name, container alias, and command are required");
-    usage();
-  }
-
   const composeHome = await getComposeHome(config);
   const projectDir = `${composeHome}/${projectName}`;
   const composeFile = `${projectDir}/docker-compose.yml`;
@@ -363,7 +307,7 @@ async function execProject(
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
-    log.info(`Initialize it first with: bin/compose init ${projectName}`);
+    log.info("Initialize it first with: vps init");
     process.exit(1);
   }
 
@@ -388,7 +332,7 @@ async function execProject(
 
   if (!containerRunning.success) {
     log.error(`Container '${alias}' is not running`);
-    log.info(`Start it first with: bin/compose up ${projectName}`);
+    log.info("Start it first with: vps up");
     process.exit(1);
   }
 
@@ -422,11 +366,6 @@ async function restartProject(
   projectName: string,
   config: { vpsHost: string; vpsUser: string }
 ): Promise<void> {
-  if (!projectName) {
-    log.error("Project name is required");
-    usage();
-  }
-
   const composeHome = await getComposeHome(config);
   const projectDir = `${composeHome}/${projectName}`;
   const composeFile = `${projectDir}/docker-compose.yml`;
@@ -439,7 +378,7 @@ async function restartProject(
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
-    log.info(`Initialize it first with: bin/compose init ${projectName}`);
+    log.info("Initialize it first with: vps init");
     process.exit(1);
   }
 
@@ -488,11 +427,6 @@ async function upProject(
   projectName: string,
   config: { vpsHost: string; vpsUser: string }
 ): Promise<void> {
-  if (!projectName) {
-    log.error("Project name is required");
-    usage();
-  }
-
   const composeHome = await getComposeHome(config);
   const projectDir = `${composeHome}/${projectName}`;
   const composeFile = `${projectDir}/docker-compose.yml`;
@@ -505,7 +439,7 @@ async function upProject(
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
-    log.info(`Initialize it first with: bin/compose init ${projectName}`);
+    log.info("Initialize it first with: vps init");
     process.exit(1);
   }
 
@@ -554,11 +488,6 @@ async function downProject(
   projectName: string,
   config: { vpsHost: string; vpsUser: string }
 ): Promise<void> {
-  if (!projectName) {
-    log.error("Project name is required");
-    usage();
-  }
-
   const composeHome = await getComposeHome(config);
   const projectDir = `${composeHome}/${projectName}`;
   const composeFile = `${projectDir}/docker-compose.yml`;
@@ -571,7 +500,7 @@ async function downProject(
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
-    log.info(`Initialize it first with: bin/compose init ${projectName}`);
+    log.info("Initialize it first with: vps init");
     process.exit(1);
   }
 
@@ -615,29 +544,6 @@ async function downProject(
 }
 
 /**
- * Fetch the newest versions of the images and restart what changed
- */
-async function updateProject(project: string, vps: Vps): Promise<void> {
-  await readCompose(project, vps);
-  const inProject = `cd "${await getProjectDir(project, vps)}" &&`;
-  const running = await sshExecStdout(
-    `${inProject} docker compose ps --services --status running`,
-    toSSHOptions(vps)
-  );
-  if (running === "") {
-    log.info(`Nothing of ${project} is running, so there is nothing to update`);
-    return;
-  }
-  const services = running.split("\n").sort();
-  const names = services.join(" ");
-  await sshExecStdout(
-    `${inProject} docker compose pull ${names} && docker compose up -d --wait --wait-timeout ${UPDATE_SECONDS} ${names}`,
-    toSSHOptions(vps)
-  );
-  log.ok(`Up to date and running: ${services.join(", ")}`);
-}
-
-/**
  * Start a specific service in a docker-compose project
  */
 async function startService(
@@ -645,11 +551,6 @@ async function startService(
   serviceName: string,
   config: { vpsHost: string; vpsUser: string }
 ): Promise<void> {
-  if (!projectName || !serviceName) {
-    log.error("Project name and service name are required");
-    usage();
-  }
-
   const composeHome = await getComposeHome(config);
   const projectDir = `${composeHome}/${projectName}`;
   const composeFile = `${projectDir}/docker-compose.yml`;
@@ -662,7 +563,7 @@ async function startService(
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
-    log.info(`Initialize it first with: bin/compose init ${projectName}`);
+    log.info("Initialize it first with: vps init");
     process.exit(1);
   }
 
@@ -711,11 +612,6 @@ async function stopService(
   serviceName: string,
   config: { vpsHost: string; vpsUser: string }
 ): Promise<void> {
-  if (!projectName || !serviceName) {
-    log.error("Project name and service name are required");
-    usage();
-  }
-
   const composeHome = await getComposeHome(config);
   const projectDir = `${composeHome}/${projectName}`;
   const composeFile = `${projectDir}/docker-compose.yml`;
@@ -728,7 +624,7 @@ async function stopService(
 
   if (!dirExists.success) {
     log.error(`Project directory does not exist on VPS: ${projectDir}`);
-    log.info(`Initialize it first with: bin/compose init ${projectName}`);
+    log.info("Initialize it first with: vps init");
     process.exit(1);
   }
 
@@ -769,123 +665,54 @@ async function stopService(
   log.ok(`Service '${serviceName}' stopped successfully`);
 }
 
-/**
- * Main compose function
- */
-async function compose(): Promise<void> {
-  const args = process.argv.slice(2);
-
-  if (args.length === 0) {
-    usage();
-    return;
-  }
-
-  const config = await loadAndValidateVPSConfig(["vpsHost", "vpsUser"]);
-
-  const command = args[0];
-  const commandArgs = args.slice(1);
-
-  try {
-    switch (command) {
-      case "init":
-        if (commandArgs.length < 1) {
-          log.error("Project name required");
-          usage();
-        }
-        await initProject(commandArgs[0], config);
-        break;
-
-      case "add":
-        if (commandArgs.length < 3) {
-          log.error("Project name, service type, and alias required");
-          usage();
-        }
-        await addService(
-          commandArgs[0],
-          commandArgs[1],
-          commandArgs[2],
-          config
-        );
-        break;
-
-      case "up":
-        if (commandArgs.length < 1) {
-          log.error("Project name required");
-          usage();
-        }
-        await upProject(commandArgs[0], config);
-        break;
-
-      case "down":
-        if (commandArgs.length < 1) {
-          log.error("Project name required");
-          usage();
-        }
-        await downProject(commandArgs[0], config);
-        break;
-
-      case "start":
-        if (commandArgs.length < 2) {
-          log.error("Project name and service name required");
-          usage();
-        }
-        await startService(commandArgs[0], commandArgs[1], config);
-        break;
-
-      case "stop":
-        if (commandArgs.length < 2) {
-          log.error("Project name and service name required");
-          usage();
-        }
-        await stopService(commandArgs[0], commandArgs[1], config);
-        break;
-
-      case "restart":
-        if (commandArgs.length < 1) {
-          log.error("Project name required");
-          usage();
-        }
-        await restartProject(commandArgs[0], config);
-        break;
-
-      case "update":
-        if (commandArgs.length < 1) {
-          log.error("Project name required");
-          usage();
-        }
-        await updateProject(commandArgs[0], config);
-        break;
-
-      case "exec":
-        if (commandArgs.length < 3) {
-          log.error("Project name, container alias, and command required");
-          usage();
-        }
-        // Join all remaining args as the command to execute
-        const execCommand = commandArgs.slice(2).join(" ");
-        await execProject(commandArgs[0], commandArgs[1], execCommand, config);
-        break;
-
-      default:
-        log.error(`Unknown command: ${command}`);
-        usage();
-    }
-  } catch (error) {
-    log.error(
-      `Command failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    );
-    process.exit(1);
-  }
-}
-
-// Run compose command
-compose().catch((error) => {
-  log.error(
-    `Compose command failed: ${
-      error instanceof Error ? error.message : String(error)
-    }`
-  );
-  process.exit(1);
-});
+export const composeCommands: Command[] = [
+  {
+    usage: "init",
+    about: "Make the project on the VPS",
+    run: (_, project) => initProject(project.name, project),
+  },
+  {
+    usage: "add <type> <service>",
+    about: "Add a service of the type bun or mysql",
+    run: ([type = "", service = ""], project) =>
+      addService(project.name, type, service, project),
+  },
+  {
+    usage: "up",
+    about: "Start the project",
+    run: (_, project) => upProject(project.name, project),
+  },
+  {
+    usage: "down",
+    about: "Stop the project and keep its data",
+    run: (_, project) => downProject(project.name, project),
+  },
+  {
+    usage: "restart",
+    about: "Restart the project",
+    run: (_, project) => restartProject(project.name, project),
+  },
+  {
+    usage: "update",
+    about: "Fetch security updates for what is running",
+    run: (_, project) => updateProject(project.name, project),
+  },
+  {
+    usage: "start <service>",
+    about: "Start one service",
+    run: ([service = ""], project) =>
+      startService(project.name, service, project),
+  },
+  {
+    usage: "stop <service>",
+    about: "Stop one service",
+    run: ([service = ""], project) =>
+      stopService(project.name, service, project),
+  },
+  {
+    usage: "exec <service> <command>...",
+    about: "Run a command in a service",
+    run: ([service = "", ...command], project) =>
+      execProject(project.name, service, command.join(" "), project),
+  },
+];

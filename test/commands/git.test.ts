@@ -29,7 +29,7 @@ const makeKey = async (): Promise<string> => {
 test("clones a repository into the app", async () => {
   const vps = await startVps();
   const repository = await makeRepository();
-  const { exitCode } = await vps.run("git", "clone", "party", "app", repository);
+  const { exitCode } = await vps.run("git", "clone", "app", repository);
 
   expect([exitCode, await vps.read("party/apps/app/hello.txt")]).toEqual([
     0,
@@ -42,7 +42,6 @@ test("reports a repository that cannot be cloned", async () => {
   const { exitCode, output } = await vps.run(
     "git",
     "clone",
-    "party",
     "app",
     "/no/repository",
   );
@@ -56,7 +55,7 @@ test.each(["clone", "pull", "checkout"] as const)(
     const vps = await startVps();
     const repository = await makeRepository();
     if (command !== "clone") {
-      await vps.run("git", "clone", "party", "app", repository);
+      await vps.run("git", "clone", "app", repository);
     }
     const other = `gitlab.com ${await makeKey()}\n`;
     await vps.write(
@@ -67,7 +66,6 @@ test.each(["clone", "pull", "checkout"] as const)(
     const { exitCode } = await vps.run(
       "git",
       command,
-      "party",
       "app",
       ...(args ? [args] : []),
     );

@@ -13,22 +13,28 @@ beforeEach(async () => {
 
 afterEach(() => vps.stop());
 
-test("works with a server it has not seen before, and again after that", async () => {
-  const first = await vps.run("compose", "init", "party");
-  const second = await vps.run("compose", "add", "party", "mysql", "db");
+test.each(["init", "git clone app git@github.com:me/app.git", "audit"])(
+  "gives nothing to a server you never logged in to: %s",
+  async (command) => {
+    await vps.forgetServer();
+    const { exitCode, output } = await vps.run(...command.split(" "));
 
-  expect([first.exitCode, second.exitCode]).toEqual([0, 0]);
-});
+    expect([exitCode, output.includes("log in to it yourself once: ssh ")]).toEqual(
+      [1, true],
+    );
+    expect([await vps.readAll(), await vps.listAgentAccess()]).toEqual([{}, []]);
+  },
+);
 
 test.each([
-  "compose init other",
-  "backup list party db",
-  "git pull party app",
+  "up",
+  "backup list db",
+  "git pull app",
   "audit",
 ])(
   "does nothing on a server that poses as the known one: %s",
   async (command) => {
-    await vps.run("compose", "init", "party");
+    await vps.run("init");
     const before = await vps.readAll();
     await vps.replaceServer();
     const { exitCode, output } = await vps.run(...command.split(" "));
@@ -42,10 +48,10 @@ test.each([
 );
 
 test("keeps the keys of this computer out of reach of the server", async () => {
-  await vps.run("compose", "init", "party");
-  await vps.run("compose", "add", "party", "mysql", "db");
-  await vps.run("compose", "up", "party");
-  await vps.run("backup", "create", "party", "db");
+  await vps.run("init");
+  await vps.run("add", "mysql", "db");
+  await vps.run("up");
+  await vps.run("backup", "create", "db");
   await vps.run("domain", "list");
   await vps.run("audit");
 
@@ -55,7 +61,7 @@ test("keeps the keys of this computer out of reach of the server", async () => {
 test("lends the keys to the server for the moment of a clone only", async () => {
   const repository = await mkdtemp(join(tmpdir(), "repository-"));
   await $`git init -q`.cwd(repository);
-  const { exitCode } = await vps.run("git", "clone", "party", "app", repository);
+  const { exitCode } = await vps.run("git", "clone", "app", repository);
 
   const access = await vps.listAgentAccess();
   expect([exitCode, access.filter((value) => value === "yes")]).toEqual([

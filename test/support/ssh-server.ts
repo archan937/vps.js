@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { startVps, type Vps } from "./vps.ts";
 
 export interface SshServer extends Vps {
+  forgetServer: () => Promise<void>;
   replaceServer: () => Promise<void>;
   listAgentAccess: () => Promise<string[]>;
   stop: () => Promise<void>;
@@ -92,17 +93,24 @@ ForceCommand ${folder}/command
     return server;
   };
   let server = await listen();
+  const hostKey = await Bun.file(inFolder("host.pub")).text();
+  await writeFile(inFolder("known_hosts"), `[127.0.0.1]:${port} ${hostKey}`);
 
   return {
     ...vps,
+    forgetServer: () => writeFile(inFolder("known_hosts"), ""),
     replaceServer: async () => {
       server.kill();
       await server.exited;
       await makeKey(inFolder("host"));
       server = await listen();
     },
-    listAgentAccess: async () =>
-      (await Bun.file(inFolder("access")).text()).trim().split("\n"),
+    listAgentAccess: async () => {
+      const access = Bun.file(inFolder("access"));
+      return (await access.exists())
+        ? (await access.text()).trim().split("\n")
+        : [];
+    },
     stop: async () => {
       server.kill();
       agent.kill();

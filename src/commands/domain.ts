@@ -1,40 +1,23 @@
-#!/usr/bin/env bun
 import {
   addSite,
+  CADDY,
   connectService,
   listSites,
   removeSite,
   startCaddy,
 } from "../lib/caddy.js";
-import { readCompose, type Vps } from "../lib/compose.js";
-import { loadAndValidateVPSConfig } from "../lib/config.js";
+import type { Command } from "../lib/command.js";
+import { hasService, readCompose, updateProject } from "../lib/compose.js";
 import { log } from "../lib/logger.js";
+import type { Project } from "../lib/project.js";
 
 const ADDRESS = /^(https?):\/\/((?:[a-z0-9-]+\.)+[a-z]{2,})$/;
 const EMAIL = /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/;
 const TARGET = /^([a-z0-9][\w-]*):(\d{1,5})$/i;
 
-const USAGE = `Usage: bin/domain <command> [arguments]
-
-Environment Variables:
-  VPS_HOST          VPS hostname or IP (required)
-  VPS_USER          VPS username (required)
-
-Commands:
-  add <project> <alias>:<port> <address> [email]
-                                 Lead a domain to a container, with a
-                                 certificate of Let's Encrypt for https
-  list                           List the domains
-  remove <domain>                Remove a domain
-
-Examples:
-  bin/domain add myapp app:3000 https://myapp.com me@myapp.com
-  bin/domain list
-  bin/domain remove myapp.com`;
-
 const add = async (
-  [project = "", target = "", address = "", email]: string[],
-  vps: Vps
+  [target = "", address = "", email]: string[],
+  project: Project
 ): Promise<void> => {
   const [, service] = target.match(TARGET) ?? [];
   if (service === undefined) {
@@ -49,25 +32,24 @@ const add = async (
   if (email !== undefined && !EMAIL.test(email)) {
     throw new Error(`Not an email address: ${email}`);
   }
-  const { services } = await readCompose(project, vps);
-  if (services?.[service] === undefined) {
-    throw new Error(`Project ${project} has no service ${service}`);
+  if (!hasService(await readCompose(project.name, project), service)) {
+    throw new Error(`Project ${project.name} has no service ${service}`);
   }
-  const taken = (await listSites(vps)).find((site) => site.domain === domain);
+  const taken = (await listSites(project)).find((site) => site.domain === domain);
   if (taken !== undefined && taken.target !== target) {
     throw new Error(
       `${domain} already leads to ${taken.target}, remove it first`
     );
   }
 
-  await startCaddy(vps);
-  await connectService(project, service, vps);
-  await addSite({ scheme, domain, target, email }, vps);
+  await startCaddy(project);
+  await connectService(project.name, service, project);
+  await addSite({ scheme, domain, target, email }, project);
   log.ok(`${address} now leads to ${target}`);
 };
 
-const list = async (_: string[], vps: Vps): Promise<void> => {
-  const sites = await listSites(vps);
+const list = async (_: string[], project: Project): Promise<void> => {
+  const sites = await listSites(project);
   if (sites.length === 0) {
     log.info("No domains yet");
   }
@@ -76,32 +58,26 @@ const list = async (_: string[], vps: Vps): Promise<void> => {
   });
 };
 
-const remove = async ([domain = ""]: string[], vps: Vps): Promise<void> => {
-  const sites = await listSites(vps);
+const remove = async ([domain = ""]: string[], project: Project): Promise<void> => {
+  const sites = await listSites(project);
   if (!sites.some((site) => site.domain === domain)) {
     throw new Error(`${domain} is not a domain of this VPS`);
   }
-  await removeSite(domain, vps);
+  await removeSite(domain, project);
   log.ok(`${domain} is removed`);
 };
 
-const COMMANDS = new Map([
-  ["add", { run: add, needs: 3 }],
-  ["list", { run: list, needs: 0 }],
-  ["remove", { run: remove, needs: 1 }],
-]);
-
-const runDomain = async (): Promise<void> => {
-  const [name = "", ...args] = process.argv.slice(2);
-  const command = COMMANDS.get(name);
-  if (command === undefined || args.length < command.needs) {
-    log.raw(USAGE);
-    process.exit(1);
-  }
-  await command.run(args, await loadAndValidateVPSConfig());
-};
-
-runDomain().catch((error: unknown) => {
-  log.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+export const domainCommands: Command[] = [
+  {
+    usage: "domain add <service:port> <address> [email]",
+    about: "Lead a domain to a service, with a certificate for https",
+    run: add,
+  },
+  { usage: "domain list", about: "List the domains of the VPS", run: list },
+  { usage: "domain remove <domain>", about: "Remove a domain", run: remove },
+  {
+    usage: "domain update",
+    about: "Fetch security updates for Caddy, the web server",
+    run: (_, project) => updateProject(CADDY, project),
+  },
+];

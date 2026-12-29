@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+folder="${1:-/usr/local/bin}"
+cd "$(dirname "$0")/.."
+bun install --frozen-lockfile
+if [ -w "$folder" ]; then
+  ln -sfn "$PWD/bin/vps" "$folder/vps"
+else
+  echo "Your password is needed to put vps in $folder"
+  sudo ln -sfn "$PWD/bin/vps" "$folder/vps"
+fi
+echo "vps is ready: $folder/vps"

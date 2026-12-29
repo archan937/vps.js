@@ -1,42 +1,27 @@
-#!/usr/bin/env bun
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import {
-  getProjectDir,
-  readCompose,
-  toSSHOptions,
-  type Vps,
-} from "../lib/compose.js";
-import { loadAndValidateVPSConfig } from "../lib/config.js";
+import type { Command } from "../lib/command.js";
+import { getProjectDir, hasService, readCompose, toSSHOptions } from "../lib/compose.js";
 import { log } from "../lib/logger.js";
+import type { Project } from "../lib/project.js";
 import { sshExecStdout, sshUpload } from "../lib/ssh.js";
 
 const PATH = /^(?!\.{1,2}(\/|$))[\w@.-]+(\/(?!\.{1,2}(\/|$))[\w@.-]+)*$/;
 
-const USAGE = `Usage: bin/upload <project> <alias> <folder> <path>...
-
-Environment Variables:
-  VPS_HOST          VPS hostname or IP (required)
-  VPS_USER          VPS username (required)
-
-Puts what you built on this computer in the app on the VPS. <folder> is the
-folder of the app on this computer, and every <path> in it replaces the same
-path on the VPS.
-
-Example:
-  bin/upload myapp app ~/Sources/myapp dist`;
-
 const checkPaths = (folder: string, paths: string[]): void => {
   for (const path of paths) {
     if (!PATH.test(path)) {
-      throw new Error(`Not a path inside the app: ${path}`);
+      throw new Error(`Not a path inside the project: ${path}`);
     }
     const parent = paths.find((other) => path.startsWith(`${other}/`));
     if (parent !== undefined) {
       throw new Error(`${path} is already part of ${parent}`);
     }
     if (!existsSync(join(folder, path))) {
-      throw new Error(`There is no ${path} in ${folder}`);
+      throw new Error(`There is no ${path} in this project`);
+    }
+    if (realpathSync(join(folder, path)) !== join(realpathSync(folder), path)) {
+      throw new Error(`${path} leads to another place`);
     }
   }
 };
@@ -46,47 +31,52 @@ const toReplacement = (path: string): string =>
 if [ -e "$app/${path}" ]; then mv "$app/${path}" "$upload/old/${path}"; fi
 mv "$upload/new/${path}" "$app/${path}"`;
 
-const upload = async (
-  [project = "", alias = "", folder = "", ...names]: string[],
-  vps: Vps
+const uploadService = async (
+  service: string,
+  paths: string[],
+  project: Project
 ): Promise<void> => {
-  const paths = [...new Set(names)];
-  checkPaths(folder, paths);
-  const { services } = await readCompose(project, vps);
-  if (services?.[alias] === undefined) {
-    throw new Error(`Project ${project} has no service ${alias}`);
-  }
-  const apps = `${await getProjectDir(project, vps)}/apps`;
+  const apps = `${await getProjectDir(project.name, project)}/apps`;
   const start = `set -e
-app="${apps}/${alias}"
-upload="${apps}/.upload-${alias}"`;
+app="${apps}/${service}"
+upload="${apps}/.upload-${service}"`;
 
   await sshUpload(
-    folder,
+    project.folder,
     paths,
     `${start}
 rm -rf "$upload"
 mkdir -p "$upload/new"
 tar -xzf - -C "$upload/new"`,
-    toSSHOptions(vps)
+    toSSHOptions(project)
   );
   await sshExecStdout(
     [start, ...paths.map(toReplacement), 'rm -rf "$upload"'].join("\n"),
-    toSSHOptions(vps)
+    toSSHOptions(project)
   );
-  log.ok(`Uploaded to ${project}/${alias}: ${paths.join(", ")}`);
+  log.ok(`Uploaded to ${service}: ${paths.join(", ")}`);
 };
 
-const runUpload = async (): Promise<void> => {
-  const args = process.argv.slice(2);
-  if (args.length < 4) {
-    log.raw(USAGE);
-    process.exit(1);
+const upload = async (_: string[], project: Project): Promise<void> => {
+  const uploads = Object.entries(project.upload);
+  if (uploads.every(([, paths]) => paths.length === 0)) {
+    throw new Error(".vps names nothing to upload");
   }
-  await upload(args, await loadAndValidateVPSConfig());
+  uploads.forEach(([, paths]) => checkPaths(project.folder, paths));
+  const compose = await readCompose(project.name, project);
+  const missing = uploads.find(([service]) => !hasService(compose, service));
+  if (missing !== undefined) {
+    throw new Error(`Project ${project.name} has no service ${missing[0]}`);
+  }
+  for (const [service, paths] of uploads) {
+    await uploadService(service, paths, project);
+  }
 };
 
-runUpload().catch((error: unknown) => {
-  log.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+export const uploadCommands: Command[] = [
+  {
+    usage: "upload",
+    about: "Send what you built, as named in .vps",
+    run: upload,
+  },
+];

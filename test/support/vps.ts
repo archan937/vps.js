@@ -48,8 +48,11 @@ export interface Outcome {
 
 export interface Vps {
   home: string;
+  project: string;
   programs: string;
   run: (...args: string[]) => Promise<Outcome>;
+  runIn: (folder: string, ...args: string[]) => Promise<Outcome>;
+  configure: (settings: string) => Promise<void>;
   read: (path: string) => Promise<string>;
   write: (path: string, content: string) => Promise<void>;
   readAll: () => Promise<Record<string, string>>;
@@ -62,17 +65,44 @@ export const startVps = async (
   const folder = await mkdtemp(join(tmpdir(), "vps-"));
   const home = join(folder, "home");
   const programs = join(folder, "programs");
+  const project = join(folder, "project");
   await mkdir(home);
+  await mkdir(project);
   await mkdir(programs);
   for (const [name, script] of Object.entries(PROGRAMS)) {
     await writeFile(join(programs, name), script);
     await chmod(join(programs, name), 0o755);
   }
+  const configure = async (settings: string): Promise<void> => {
+    await writeFile(join(project, ".vps"), settings);
+  };
+  await configure(`host: vps.test\nuser: ${user}\nproject: party\n`);
   const read = (path: string): Promise<string> =>
     readFile(join(home, path), "utf8");
 
+  const runIn = async (cwd: string, ...args: string[]): Promise<Outcome> => {
+    const process_ = Bun.spawn([join(ROOT, "bin/vps"), ...args], {
+      cwd,
+      env: {
+        PATH: `${programs}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        FAKE_HOME: home,
+        NO_COLOR: "1",
+        ...env,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, error, exitCode] = await Promise.all([
+      new Response(process_.stdout).text(),
+      new Response(process_.stderr).text(),
+      process_.exited,
+    ]);
+    return { exitCode, output: `${out}${error}`.replaceAll(home, "~") };
+  };
+
   return {
     home,
+    project,
     programs,
     read,
     write: async (path, content) => {
@@ -91,26 +121,8 @@ export const startVps = async (
         )
       );
     },
-    run: async (...args) => {
-      const process_ = Bun.spawn([process.execPath, "index.ts", ...args], {
-        cwd: ROOT,
-        env: {
-          PATH: `${programs}:/usr/bin:/bin`,
-          FAKE_HOME: home,
-          VPS_HOST: "vps.test",
-          VPS_USER: user,
-          NO_COLOR: "1",
-          ...env,
-        },
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [out, error, exitCode] = await Promise.all([
-        new Response(process_.stdout).text(),
-        new Response(process_.stderr).text(),
-        process_.exited,
-      ]);
-      return { exitCode, output: `${out}${error}`.replaceAll(home, "~") };
-    },
+    configure,
+    run: (...args) => runIn(project, ...args),
+    runIn,
   };
 };

@@ -7,7 +7,7 @@ import {
 } from "./compose.js";
 import { sshExecQuiet, sshExecStdout } from "./ssh.js";
 
-const CADDY = "caddy";
+export const CADDY = "caddy";
 const NETWORK = "web";
 const WEB_NETWORK = { name: NETWORK, external: true };
 const SITE = /^(https?:\/\/\S+) \{[^]*reverse_proxy (\S+)/;

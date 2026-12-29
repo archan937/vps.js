@@ -29,16 +29,16 @@ const provision = async (id: string): Promise<{ exitCode: number; output: string
   );
   await $`chmod 755 ${programs}/ssh ${programs}/ssh-copy-id`;
   await Bun.write(join(programs, "key.pub"), "");
-  const run = await $`${process.execPath} index.ts provision`
-    .cwd(join(import.meta.dir, "../.."))
+  await Bun.write(
+    join(programs, ".vps"),
+    "host: vps.test\nuser: tester\nproject: party\n",
+  );
+  const vps = join(import.meta.dir, "../../bin/vps");
+  const run = await $`${vps} provision --hostname party --timezone Europe/Amsterdam --key key.pub`
+    .cwd(programs)
     .env({
       ...process.env,
       PATH: `${programs}:${process.env.PATH}`,
-      VPS_HOST: "vps.test",
-      VPS_USER: "tester",
-      VPS_HOSTNAME: "party",
-      VPS_TIMEZONE: "Europe/Amsterdam",
-      VPS_SSH_PUBKEY: join(programs, "key.pub"),
       NO_COLOR: "1",
     })
     .nothrow()

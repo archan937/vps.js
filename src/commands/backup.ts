@@ -1,34 +1,12 @@
-#!/usr/bin/env bun
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  getProjectDir,
-  readCompose,
-  toSSHOptions,
-  type Vps,
-} from "../lib/compose.js";
-import { loadAndValidateVPSConfig } from "../lib/config.js";
+import type { Command } from "../lib/command.js";
+import { getProjectDir, readCompose, toSSHOptions } from "../lib/compose.js";
 import { log } from "../lib/logger.js";
+import type { Project } from "../lib/project.js";
 import { sshDownload, sshExecQuiet, sshExecStdout } from "../lib/ssh.js";
 
 const NIGHTLY = "15 3 * * *";
-
-const USAGE = `Usage: bin/backup <command> [arguments]
-
-Environment Variables:
-  VPS_HOST          VPS hostname or IP (required)
-  VPS_USER          VPS username (required)
-
-Commands:
-  create <project> <alias>             Back up a MySQL database now
-  schedule <project> <alias>           Back it up every night
-  list <project> <alias>               List its backups on the VPS
-  download <project> <alias> <folder>  Download the newest backup
-  restore <project> <alias> <backup>   Put a backup back
-
-Examples:
-  bin/backup schedule myapp db
-  bin/backup download myapp db ~/Backups`;
 
 const toScript = (alias: string): string => `#!/bin/bash
 set -euo pipefail
@@ -47,20 +25,20 @@ interface Database {
   name: string;
   folder: string;
   script: string;
-  vps: Vps;
+  vps: Project;
 }
 
 const findDatabase = async (
-  [project = "", alias = ""]: string[],
-  vps: Vps
+  alias: string,
+  vps: Project
 ): Promise<Database> => {
-  const { services } = await readCompose(project, vps);
+  const { services } = await readCompose(vps.name, vps);
   if (!services?.[alias]?.image?.startsWith("mysql:")) {
-    throw new Error(`${alias} is not a MySQL service of ${project}`);
+    throw new Error(`${alias} is not a MySQL service of ${vps.name}`);
   }
-  const folder = await getProjectDir(project, vps);
+  const folder = await getProjectDir(vps.name, vps);
   const script = `${folder}/backup-${alias}.sh`;
-  return { alias, name: `${project}/${alias}`, folder, script, vps };
+  return { alias, name: `${vps.name}/${alias}`, folder, script, vps };
 };
 
 const writeScript = async ({ alias, script, vps }: Database): Promise<void> => {
@@ -156,26 +134,35 @@ const restore = async (database: Database, backup: string): Promise<void> => {
   log.ok(`${name} is back to ${backup}`);
 };
 
-const COMMANDS = new Map([
-  ["create", { run: create, needs: 2 }],
-  ["schedule", { run: schedule, needs: 2 }],
-  ["list", { run: list, needs: 2 }],
-  ["download", { run: download, needs: 3 }],
-  ["restore", { run: restore, needs: 3 }],
-]);
+const onDatabase =
+  (run: (database: Database, detail: string) => Promise<void>): Command["run"] =>
+  async ([alias = "", detail = ""], project) =>
+    run(await findDatabase(alias, project), detail);
 
-const runBackup = async (): Promise<void> => {
-  const [name = "", ...args] = process.argv.slice(2);
-  const command = COMMANDS.get(name);
-  if (command === undefined || args.length < command.needs) {
-    log.raw(USAGE);
-    process.exit(1);
-  }
-  const vps = await loadAndValidateVPSConfig();
-  await command.run(await findDatabase(args, vps), args[2] ?? "");
-};
-
-runBackup().catch((error: unknown) => {
-  log.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+export const backupCommands: Command[] = [
+  {
+    usage: "backup create <service>",
+    about: "Back up a MySQL database now",
+    run: onDatabase(create),
+  },
+  {
+    usage: "backup schedule <service>",
+    about: "Back it up every night",
+    run: onDatabase(schedule),
+  },
+  {
+    usage: "backup list <service>",
+    about: "List its backups on the VPS",
+    run: onDatabase(list),
+  },
+  {
+    usage: "backup download <service> <folder>",
+    about: "Download the newest backup",
+    run: onDatabase(download),
+  },
+  {
+    usage: "backup restore <service> <backup>",
+    about: "Put a backup back",
+    run: onDatabase(restore),
+  },
+];
