@@ -1,21 +1,24 @@
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { $ } from "bun";
 import type { Command } from "../lib/command.js";
+import type { Vps } from "../lib/compose.js";
 import { log } from "../lib/logger.js";
 import type { Project } from "../lib/project.js";
 
 const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i;
 const TIMEZONE = /^[\w+-]+(\/[\w+-]+)*$/;
+const IDENTITY = /^identityfile (.+)$/gm;
 const SCRIPT = join(import.meta.dir, "provision-remote.sh");
 
 const readOptions = (args: string[]) => {
-  const { hostname = "", timezone = "", key = "" } = parseArgs({
+  const { hostname = "", timezone = "" } = parseArgs({
     args,
     options: {
       hostname: { type: "string" },
       timezone: { type: "string" },
-      key: { type: "string" },
     },
   }).values;
   if (!HOSTNAME.test(hostname)) {
@@ -24,23 +27,32 @@ const readOptions = (args: string[]) => {
   if (!TIMEZONE.test(timezone)) {
     throw new Error(`Not a timezone: ${timezone}`);
   }
-  if (!existsSync(key)) {
-    throw new Error(`There is no key ${key}`);
+  return { hostname, timezone };
+};
+
+const findKey = async ({ vpsHost, vpsUser }: Vps): Promise<string> => {
+  const settings = await $`ssh -G ${vpsUser}@${vpsHost}`.quiet().text();
+  const key = [...settings.matchAll(IDENTITY)]
+    .map(([, file = ""]) => `${file.replace(/^~(?=\/)/, homedir())}.pub`)
+    .find((file) => existsSync(file));
+  if (key === undefined) {
+    throw new Error(
+      `SSH has no key for ${vpsHost} on this computer. Make one with: ssh-keygen -t ed25519`
+    );
   }
-  if (!key.endsWith(".pub")) {
-    throw new Error(`Not a public key: ${key}`);
-  }
-  return { hostname, timezone, key };
+  return key;
 };
 
 const provision = async (
   args: string[],
-  { vpsHost, vpsUser }: Project
+  project: Project
 ): Promise<void> => {
-  const { hostname, timezone, key } = readOptions(args);
+  const { hostname, timezone } = readOptions(args);
+  const { vpsHost, vpsUser } = project;
+  const key = await findKey(project);
   const root = `root@${vpsHost}`;
 
-  log.info(`Copying your SSH key to ${root}...`);
+  log.info(`Copying your SSH key ${key} to ${root}...`);
   const copy = Bun.spawn(
     ["ssh-copy-id", "-o", "ForwardAgent=no", "-i", key, root],
     { stdin: "inherit", stdout: "inherit", stderr: "inherit" }
@@ -66,7 +78,7 @@ const provision = async (
 
 export const provisionCommands: Command[] = [
   {
-    usage: "provision --hostname <name> --timezone <zone> --key <file>",
+    usage: "provision --hostname <name> --timezone <zone>",
     about: "Set up and secure a new VPS",
     run: provision,
   },

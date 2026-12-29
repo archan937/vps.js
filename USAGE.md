@@ -15,7 +15,7 @@ project: pme
 Run the following commands in that folder:
 
 ```bash
-vps provision --hostname <name> --timezone <zone> --key <public SSH key>
+vps provision --hostname <name> --timezone <zone>
 # Wait 1-2 minutes before proceeding as the VPS reboots
 vps audit
 vps init

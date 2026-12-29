@@ -25,7 +25,7 @@ const provision = async (id: string): Promise<{ exitCode: number; output: string
   );
   await Bun.write(
     join(programs, "ssh"),
-    `#!/bin/bash\nexec docker exec -i ${id} bash -c "\${@: -1}"\n`,
+    `#!/bin/bash\nif [ "$1" = "-G" ]; then echo "identityfile ${programs}/key"; exit; fi\nexec docker exec -i ${id} bash -c "\${@: -1}"\n`,
   );
   await $`chmod 755 ${programs}/ssh ${programs}/ssh-copy-id`;
   await Bun.write(join(programs, "key.pub"), "");
@@ -34,7 +34,7 @@ const provision = async (id: string): Promise<{ exitCode: number; output: string
     "host: vps.test\nuser: tester\nproject: party\n",
   );
   const vps = join(import.meta.dir, "../../bin/vps");
-  const run = await $`${vps} provision --hostname party --timezone Europe/Amsterdam --key key.pub`
+  const run = await $`${vps} provision --hostname party --timezone Europe/Amsterdam`
     .cwd(programs)
     .env({
       ...process.env,

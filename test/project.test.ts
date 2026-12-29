@@ -99,7 +99,7 @@ test.each([
   expect([exitCode, output.match(/^  vps .*?(?=  )/gm)]).toEqual([
     1,
     [
-      "  vps provision --hostname <name> --timezone <zone> --key <file>",
+      "  vps provision --hostname <name> --timezone <zone>",
       "  vps audit",
       "  vps init",
       "  vps add <type> <service>",

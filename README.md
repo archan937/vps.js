@@ -35,10 +35,10 @@ Run `vps` to see every command.
 ## Set up a VPS
 
 ```bash
-vps provision --hostname myvps --timezone Europe/Amsterdam --key ~/.ssh/id_ed25519.pub
+vps provision --hostname myvps --timezone Europe/Amsterdam
 ```
 
-This asks whether you trust the server and for its root password once, and restarts the server at the end. Provisioning stops when another file of the provider would keep SSH open for more users or for passwords.
+This gives the server the key that SSH uses for it: the `IdentityFile` in `~/.ssh/config`, or else your standard key. It asks whether you trust the server and for its root password once, and restarts the server at the end. Provisioning stops when another file of the provider would keep SSH open for more users or for passwords.
 
 Check the security of the VPS with:
 
