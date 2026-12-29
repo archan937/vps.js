@@ -118,6 +118,18 @@ bin/domain remove myapp.com
 
 Docker opens the ports 80 and 443 itself, past UFW. The same goes for every port in `ports:` of a compose file, so give only `127.0.0.1` ports to other services.
 
+## Back up a database
+
+```bash
+bin/backup create <project> <alias>
+bin/backup schedule <project> <alias>
+bin/backup list <project> <alias>
+bin/backup download <project> <alias> <folder>
+bin/backup restore <project> <alias> <backup>
+```
+
+`schedule` makes a backup every night at 03:15, server time. The backups are in `~/<project>/backups` on the VPS and none is ever deleted. `download` copies the newest one to your computer, so that you still have it when the VPS is gone. `restore` first backs up what is there now.
+
 ## Manage Git repositories in compose projects
 
 The `bin/git` command helps you manage Git repositories within your docker-compose projects:

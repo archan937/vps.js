@@ -125,6 +125,22 @@ export async function sshExecStdout(
   return result.stdout;
 }
 
+export async function sshDownload(
+  command: string,
+  path: string,
+  options: SSHOptions
+): Promise<void> {
+  const proc = Bun.spawn(["ssh", ...buildSSHArgs(options), command], {
+    stdin: "ignore",
+    stdout: Bun.file(path),
+    stderr: "pipe",
+  });
+  const stderr = await new Response(proc.stderr).text();
+  if ((await proc.exited) !== 0) {
+    throw new Error(`Download failed: ${stderr.trim()}`);
+  }
+}
+
 /**
  * Check if SSH connection is possible
  */

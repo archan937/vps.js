@@ -232,6 +232,7 @@ echo "[INFO] Installing base packages..."
 wait_for_apt
 apt-get install -y \
   ca-certificates \
+  cron \
   curl \
   gnupg \
   lsb-release \

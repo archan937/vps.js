@@ -14,6 +14,7 @@ async function main() {
     console.error("  audit      Security audit");
     console.error("  compose    Docker Compose management");
     console.error("  domain     Domains and their https certificates");
+    console.error("  backup     Database backups");
     console.error("  provision  Provision a new VPS");
     process.exit(1);
   }
@@ -38,12 +39,15 @@ async function main() {
       case "domain":
         await import("./src/commands/domain.js");
         break;
+      case "backup":
+        await import("./src/commands/backup.js");
+        break;
       case "provision":
         await import("./src/commands/provision.js");
         break;
       default:
         console.error(`Unknown command: ${command}`);
-        console.error("Available commands: git, audit, compose, domain, provision");
+        console.error("Available commands: git, audit, compose, domain, backup, provision");
         process.exit(1);
     }
   } catch (error) {
