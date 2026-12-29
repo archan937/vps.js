@@ -17,5 +17,4 @@ bin/compose add pme mysql db
 bin/compose add pme bun bot
 bin/git clone pme bot git@github.com:archan937/sim-racer.git
 bin/compose up pme
-bin/compose exec pme bot bun install
 ```

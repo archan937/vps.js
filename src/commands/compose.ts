@@ -7,7 +7,8 @@ import {
   sshExecStdout,
   filterMOTDFromOutput,
 } from "../lib/ssh.js";
-import { getComposeHome } from "../lib/compose.js";
+import { getComposeHome, writeCompose } from "../lib/compose.js";
+import { keepSecrets } from "../lib/secrets.js";
 import type {
   DockerComposeConfig,
   DockerComposeService,
@@ -64,34 +65,43 @@ async function getBunService(
     image: "oven/bun:latest",
     container_name: alias,
     userns_mode: "host",
+    init: true,
     working_dir: "/app",
     volumes: [`${appDir}:/app`, `/app/node_modules`],
-    command: ["bun", "run", "--watch", "src/index.ts"],
+    command: [
+      "sh",
+      "-c",
+      "bun install --frozen-lockfile && exec bun run start",
+    ],
     networks: ["default"],
     restart: "unless-stopped",
     environment: {
-      NODE_ENV: "development",
+      NODE_ENV: "production",
     },
   };
 }
+
+const listSecretNames = (alias: string): [string, string] => {
+  const prefix = alias.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+  return [`${prefix}_ROOT_PASSWORD`, `${prefix}_PASSWORD`];
+};
 
 /**
  * Get MySQL service configuration as an object
  */
 function getMysqlService(alias: string): DockerComposeService {
   const dbName = `${alias}_db`;
-  const rootPassword = "root_password_change_me";
   const user = `${alias}_user`;
-  const password = "user_password_change_me";
+  const [rootPassword, password] = listSecretNames(alias);
 
   return {
     image: "mysql:8.0",
     container_name: alias,
     environment: {
-      MYSQL_ROOT_PASSWORD: rootPassword,
+      MYSQL_ROOT_PASSWORD: `\${${rootPassword}}`,
       MYSQL_DATABASE: dbName,
       MYSQL_USER: user,
-      MYSQL_PASSWORD: password,
+      MYSQL_PASSWORD: `\${${password}}`,
     },
     volumes: [`${alias}_data:/var/lib/mysql`],
     networks: ["default"],
@@ -104,50 +114,6 @@ function getMysqlService(alias: string): DockerComposeService {
       retries: 5,
     },
   };
-}
-
-/**
- * Add this helper to prepare the config for YAML output with inline arrays
- */
-function prepareConfigForYaml(
-  config: DockerComposeConfig
-): DockerComposeConfig {
-  // Deep clone to avoid mutating original
-  const prepared = JSON.parse(JSON.stringify(config)) as DockerComposeConfig;
-
-  // Recursively process services to mark arrays for inline formatting
-  if (prepared.services) {
-    for (const serviceName in prepared.services) {
-      const service = prepared.services[serviceName];
-      if (service) {
-        // Ensure command is an array (already is, but ensure it's marked)
-        if (service.command && Array.isArray(service.command)) {
-          // Keep as array - yaml.stringify will handle it
-        }
-        // Ensure healthcheck.test is an array
-        if (
-          service.healthcheck?.test &&
-          Array.isArray(service.healthcheck.test)
-        ) {
-          // Keep as array
-        }
-      }
-    }
-  }
-
-  // Ensure all volumes are empty objects
-  if (prepared.volumes) {
-    for (const volumeName in prepared.volumes) {
-      if (
-        prepared.volumes[volumeName] === null ||
-        prepared.volumes[volumeName] === undefined
-      ) {
-        prepared.volumes[volumeName] = {};
-      }
-    }
-  }
-
-  return prepared;
 }
 
 /**
@@ -196,97 +162,7 @@ async function initProject(
     },
   };
 
-  const preparedConfig = prepareConfigForYaml(composeConfig);
-
-  // Convert to YAML - use custom formatting
-  let composeContent = yaml.stringify(preparedConfig, {
-    indent: 2,
-    lineWidth: 0,
-    minContentWidth: 0,
-    simpleKeys: false,
-    defaultStringType: "QUOTE_DOUBLE",
-    defaultKeyType: "PLAIN",
-  });
-
-  // Post-process to make command and healthcheck.test arrays inline
-  // This is the ONLY string manipulation we need - just for formatting preference
-  composeContent = composeContent.replace(
-    /^(\s+command:\s*\n)((?:\s+- [^\n]+\n)+)/gm,
-    (match, before, items) => {
-      const itemLines = items
-        .split("\n")
-        .filter((l: string) => l.trim().startsWith("-"))
-        .map((l: string) => {
-          let item = l.trim().substring(1).trim();
-          if (item.startsWith('"') && item.endsWith('"')) return item;
-          if (item.includes(" ") || item.includes(":")) return `"${item}"`;
-          return item;
-        });
-      const indent = before.match(/(\s+)command:/)?.[1] || "      ";
-      return `${indent}command: [${itemLines.join(", ")}]\n`;
-    }
-  );
-
-  composeContent = composeContent.replace(
-    /^(\s+healthcheck:\s*\n(?:\s+[^\s:]+:[^\n]*\n)*)\s+test:\s*\n((?:\s+- [^\n]+\n)+)/gm,
-    (match, before, items) => {
-      const itemLines = items
-        .split("\n")
-        .filter((l: string) => l.trim().startsWith("-"))
-        .map((l: string) => {
-          let item = l.trim().substring(1).trim();
-          if (item.startsWith('"') && item.endsWith('"')) return item;
-          if (item.includes(" ") || item.includes(":")) return `"${item}"`;
-          return item;
-        });
-      return `${before}      test: [${itemLines.join(", ")}]\n`;
-    }
-  );
-
-  // Ensure volumes are {} not null
-  composeContent = composeContent.replace(/^(\s+\w+):\s*null\s*$/gm, "$1:");
-
-  // Remove empty object syntax (: {}) and replace with just colon
-  composeContent = composeContent.replace(/^(\s+\w+):\s*\{\}\s*$/gm, "$1:");
-
-  // Add blank lines between services (only in services section, not volumes/networks)
-  const lines = composeContent.split("\n");
-  let inServicesSection = false;
-  let firstService = true;
-  const processedLines = lines.map((line, index) => {
-    if (line.trim() === "services:") {
-      inServicesSection = true;
-      firstService = true;
-      return line;
-    }
-    if (line.trim() === "volumes:" || line.trim() === "networks:") {
-      inServicesSection = false;
-      return line;
-    }
-    if (inServicesSection && /^  \w+:\s*$/.test(line)) {
-      if (firstService) {
-        firstService = false;
-        return line;
-      }
-      return `\n${line}`;
-    }
-    return line;
-  });
-  composeContent = processedLines.join("\n");
-
-  // Add blank lines between major sections
-  composeContent = composeContent.replace(/^volumes:\s*$/gm, "\nvolumes:");
-  composeContent = composeContent.replace(/^networks:\s*$/gm, "\nnetworks:");
-
-  await sshExec(
-    `cat > "${projectDir}/docker-compose.yml"`,
-    {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    },
-    composeContent
-  );
+  await writeCompose(projectName, composeConfig, config);
 
   log.ok(`Project initialized on VPS at: ${projectDir}`);
   log.info(
@@ -441,102 +317,14 @@ async function addService(
   });
   log.info(`Backup created on VPS at: ${backupFile}`);
 
-  // Convert object back to YAML
-  const preparedConfig = prepareConfigForYaml(composeConfig);
-
-  let newContent = yaml.stringify(preparedConfig, {
-    indent: 2,
-    lineWidth: 0,
-    minContentWidth: 0,
-    simpleKeys: false,
-    defaultStringType: "QUOTE_DOUBLE",
-    defaultKeyType: "PLAIN",
-  });
-
-  // Same post-processing as initProject
-  newContent = newContent.replace(
-    /^(\s+command:\s*\n)((?:\s+- [^\n]+\n)+)/gm,
-    (match, before, items) => {
-      const itemLines = items
-        .split("\n")
-        .filter((l: string) => l.trim().startsWith("-"))
-        .map((l: string) => {
-          let item = l.trim().substring(1).trim();
-          if (item.startsWith('"') && item.endsWith('"')) return item;
-          if (item.includes(" ") || item.includes(":")) return `"${item}"`;
-          return item;
-        });
-      const indent = before.match(/(\s+)command:/)?.[1] || "      ";
-      return `${indent}command: [${itemLines.join(", ")}]\n`;
-    }
-  );
-
-  newContent = newContent.replace(
-    /^(\s+healthcheck:\s*\n(?:\s+[^\s:]+:[^\n]*\n)*)\s+test:\s*\n((?:\s+- [^\n]+\n)+)/gm,
-    (match, before, items) => {
-      const itemLines = items
-        .split("\n")
-        .filter((l: string) => l.trim().startsWith("-"))
-        .map((l: string) => {
-          let item = l.trim().substring(1).trim();
-          if (item.startsWith('"') && item.endsWith('"')) return item;
-          if (item.includes(" ") || item.includes(":")) return `"${item}"`;
-          return item;
-        });
-      return `${before}      test: [${itemLines.join(", ")}]\n`;
-    }
-  );
-
-  newContent = newContent.replace(/^(\s+\w+):\s*null\s*$/gm, "$1: {}");
-
-  // Remove empty object syntax (: {}) and replace with just colon
-  newContent = newContent.replace(/^(\s+\w+):\s*\{\}\s*$/gm, "$1:");
-
-  // Add blank lines between services (only in services section, not volumes/networks)
-  const lines = newContent.split("\n");
-  let inServicesSection = false;
-  let firstService = true;
-  const processedLines = lines.map((line, index) => {
-    if (line.trim() === "services:") {
-      inServicesSection = true;
-      firstService = true;
-      return line;
-    }
-    if (line.trim() === "volumes:" || line.trim() === "networks:") {
-      inServicesSection = false;
-      return line;
-    }
-    if (inServicesSection && /^  \w+:\s*$/.test(line)) {
-      if (firstService) {
-        firstService = false;
-        return line;
-      }
-      return `\n${line}`;
-    }
-    return line;
-  });
-  newContent = processedLines.join("\n");
-
-  // Add blank lines between major sections
-  newContent = newContent.replace(/^volumes:\s*$/gm, "\nvolumes:");
-  newContent = newContent.replace(/^networks:\s*$/gm, "\nnetworks:");
-
-  // Upload modified file
-  await sshExec(
-    `cat > "${composeFile}"`,
-    {
-      host: config.vpsHost,
-      user: config.vpsUser,
-      agentForward: true,
-    },
-    newContent
-  );
+  await writeCompose(projectName, composeConfig, config);
 
   log.ok(`Service '${alias}' added successfully on VPS`);
   log.info(`Review and customize on VPS: ${composeFile}`);
 
   if (serviceTypeLower === "mysql") {
-    log.warn("Remember to change MySQL passwords in docker-compose.yml on VPS");
+    await keepSecrets(projectName, listSecretNames(alias), config);
+    log.info(`Its passwords are in: ${projectDir}/.env`);
   }
 }
 

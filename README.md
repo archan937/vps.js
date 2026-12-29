@@ -86,8 +86,12 @@ bin/compose exec <project> <alias> <command>
 Example:
 
 ```bash
-bin/compose exec myapp app bun install
+bin/compose exec myapp app bun --version
 ```
+
+A `bun` service runs in production. Every start installs the packages of `bun.lock` and then runs `bun run start`, so the app needs a `start` script in its `package.json`.
+
+A `mysql` service gets its own random passwords. They are in `~/<project>/.env` on the VPS, and only your user can read that file.
 
 ## Manage Git repositories in compose projects
 

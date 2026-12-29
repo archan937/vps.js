@@ -115,9 +115,10 @@ export async function sshExecQuiet(
  */
 export async function sshExecStdout(
   command: string | string[],
-  options: SSHOptions
+  options: SSHOptions,
+  stdinContent?: string
 ): Promise<string> {
-  const result = await sshExec(command, options);
+  const result = await sshExec(command, options, stdinContent);
   if (!result.success) {
     throw new Error(`SSH command failed: ${result.stderr}`);
   }

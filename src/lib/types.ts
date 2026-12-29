@@ -128,6 +128,7 @@ export interface DockerComposeService {
   container_name?: string;
   user?: string;
   userns_mode?: string;
+  init?: boolean;
   working_dir?: string;
   volumes?: string[];
   command?: string | string[];
