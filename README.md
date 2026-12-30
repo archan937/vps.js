@@ -76,7 +76,7 @@ Your SSH keys stay on your computer. Only `vps git` lets the VPS use them, while
 
 ## Run a project
 
-Make the project on the VPS and add its services, of the type `bun` or `mysql`:
+Make the project on the VPS and add its services, of the type `bun`, `mysql` or `umami`:
 
 ```bash
 vps init
@@ -116,6 +116,8 @@ The second one updates Caddy, the web server of all projects. This stays within 
 A `bun` service runs in production, as your own user and without extra rights. Every start installs the packages of `bun.lock` and then runs `bun run start`, so the app needs a `start` script in its `package.json`.
 
 A `mysql` service gets its own random passwords. They are in `~/<project>/.env` on the VPS, and only your user can read that file.
+
+An `umami` service counts the visitors of your websites with [Umami](https://umami.is), and comes with a database of its own: `vps add umami stats` adds `stats` and `stats-db`. Both are only reachable for the other services of the project. It recognises a visitor for one day at most and sends nothing to the makers of Umami. The first login is `admin` with the password `umami`, so change that password before you lead a domain to `stats:3000`.
 
 `vps add` keeps the previous `docker-compose.yml` in `~/<project>/compose-backups`.
 

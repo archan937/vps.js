@@ -66,6 +66,82 @@ test("gives every MySQL its own secret passwords, outside the compose file", asy
   expect((await stat(join(vps.home, "party/.env"))).mode & 0o777).toBe(0o600);
 });
 
+test("adds Umami with a database of its own, both out of reach from outside", async () => {
+  const vps = await startVps();
+  await vps.run("init");
+  const { output } = await vps.run("add", "umami", "stats");
+
+  expect(yaml.parse(await vps.read("party/docker-compose.yml"))).toEqual({
+    services: {
+      stats: {
+        image: "ghcr.io/umami-software/umami:3",
+        container_name: "stats",
+        init: true,
+        cap_drop: ["ALL"],
+        security_opt: ["no-new-privileges:true"],
+        environment: {
+          DATABASE_URL:
+            "postgresql://umami:${STATS_DB_PASSWORD}@stats-db:5432/umami",
+          APP_SECRET: "${STATS_SECRET}",
+          SALT_ROTATION: "day",
+          PRIVATE_MODE: "1",
+        },
+        depends_on: { "stats-db": { condition: "service_healthy" } },
+        networks: ["default"],
+        restart: "unless-stopped",
+        healthcheck: {
+          test: ["CMD", "curl", "-f", "http://localhost:3000/api/heartbeat"],
+          interval: "10s",
+          timeout: "5s",
+          retries: 5,
+        },
+      },
+      "stats-db": {
+        image: "postgres:18-alpine",
+        container_name: "stats-db",
+        security_opt: ["no-new-privileges:true"],
+        environment: {
+          POSTGRES_DB: "umami",
+          POSTGRES_USER: "umami",
+          POSTGRES_PASSWORD: "${STATS_DB_PASSWORD}",
+        },
+        volumes: ["stats-db_data:/var/lib/postgresql"],
+        networks: ["default"],
+        restart: "unless-stopped",
+        healthcheck: {
+          test: ["CMD", "pg_isready", "-U", "umami", "-d", "umami"],
+          interval: "10s",
+          timeout: "5s",
+          retries: 5,
+        },
+      },
+    },
+    networks: { default: { name: "party_network" } },
+    volumes: { "stats-db_data": {} },
+  });
+
+  const lines = (await vps.read("party/.env")).trimEnd().split("\n");
+  expect(lines.map((line) => line.replace(/=[0-9a-f]{48}$/, "=secret"))).toEqual(
+    ["STATS_SECRET=secret", "STATS_DB_PASSWORD=secret"],
+  );
+  const secrets = lines.map((line) => line.split("=")[1] ?? "");
+  expect(secrets.filter((secret) => output.includes(secret))).toEqual([]);
+});
+
+test("adds nothing when the database of Umami would replace another service", async () => {
+  const vps = await startVps();
+  await vps.run("init");
+  await vps.run("add", "mysql", "stats-db");
+  const before = await vps.read("party/docker-compose.yml");
+  const { exitCode, output } = await vps.run("add", "umami", "stats");
+
+  expect([exitCode, output]).toEqual([
+    1,
+    "[WARN] Service 'stats-db' already exists in docker-compose.yml\n",
+  ]);
+  expect(await vps.read("party/docker-compose.yml")).toBe(before);
+});
+
 test("keeps the passwords of a database that is added again", async () => {
   const vps = await startVps();
   await vps.run("init");

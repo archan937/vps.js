@@ -59,10 +59,72 @@ async function getBunService(
   };
 }
 
-const listSecretNames = (alias: string): [string, string] => {
-  const prefix = alias.toUpperCase().replace(/[^A-Z0-9]/g, "_");
-  return [`${prefix}_ROOT_PASSWORD`, `${prefix}_PASSWORD`];
-};
+interface Addition {
+  services: Record<string, DockerComposeService>;
+  volumes: string[];
+  secrets: string[];
+}
+
+const toSecretName = (alias: string, name: string): string =>
+  `${alias.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${name}`;
+
+const listSecretNames = (alias: string): [string, string] => [
+  toSecretName(alias, "ROOT_PASSWORD"),
+  toSecretName(alias, "PASSWORD"),
+];
+
+const toUmamiDatabase = (alias: string): string => `${alias}-db`;
+
+function getUmamiServices(alias: string): Addition {
+  const database = toUmamiDatabase(alias);
+  const secret = toSecretName(alias, "SECRET");
+  const password = toSecretName(database, "PASSWORD");
+  const health = { interval: "10s", timeout: "5s", retries: 5 };
+
+  return {
+    services: {
+      [alias]: {
+        image: "ghcr.io/umami-software/umami:3",
+        container_name: alias,
+        init: true,
+        cap_drop: ["ALL"],
+        security_opt: ["no-new-privileges:true"],
+        environment: {
+          DATABASE_URL: `postgresql://umami:\${${password}}@${database}:5432/umami`,
+          APP_SECRET: `\${${secret}}`,
+          SALT_ROTATION: "day",
+          PRIVATE_MODE: "1",
+        },
+        depends_on: { [database]: { condition: "service_healthy" } },
+        networks: ["default"],
+        restart: "unless-stopped",
+        healthcheck: {
+          test: ["CMD", "curl", "-f", "http://localhost:3000/api/heartbeat"],
+          ...health,
+        },
+      },
+      [database]: {
+        image: "postgres:18-alpine",
+        container_name: database,
+        security_opt: ["no-new-privileges:true"],
+        environment: {
+          POSTGRES_DB: "umami",
+          POSTGRES_USER: "umami",
+          POSTGRES_PASSWORD: `\${${password}}`,
+        },
+        volumes: [`${database}_data:/var/lib/postgresql`],
+        networks: ["default"],
+        restart: "unless-stopped",
+        healthcheck: {
+          test: ["CMD", "pg_isready", "-U", "umami", "-d", "umami"],
+          ...health,
+        },
+      },
+    },
+    volumes: [`${database}_data`],
+    secrets: [secret, password],
+  };
+}
 
 /**
  * Get MySQL service configuration as an object
@@ -203,9 +265,12 @@ async function addService(
     composeConfig.services = {};
   }
 
-  // Check if service already exists
-  if (hasService(composeConfig, alias)) {
-    log.warn(`Service '${alias}' already exists in docker-compose.yml`);
+  const serviceTypeLower = serviceType.toLowerCase();
+  const names =
+    serviceTypeLower === "umami" ? [alias, toUmamiDatabase(alias)] : [alias];
+  const taken = names.find((name) => hasService(composeConfig, name));
+  if (taken !== undefined) {
+    log.warn(`Service '${taken}' already exists in docker-compose.yml`);
     process.exit(1);
   }
 
@@ -213,29 +278,34 @@ async function addService(
     `Adding ${serviceType} service '${alias}' to project '${projectName}' on VPS`
   );
 
-  const serviceTypeLower = serviceType.toLowerCase();
-  let serviceConfig: DockerComposeService;
+  let addition: Addition;
 
   if (serviceTypeLower === "bun") {
     const appDir = `${composeHome}/${projectName}/apps/${alias}`;
     await sshExec(`mkdir -p "${appDir}"`, toSSHOptions(config));
     log.info(`Created app directory on VPS: ${appDir}`);
-    serviceConfig = await getBunService(
+    const service = await getBunService(
       projectName,
       alias,
       composeHome,
       config
     );
+    addition = { services: { [alias]: service }, volumes: [], secrets: [] };
   } else if (serviceTypeLower === "mysql") {
-    serviceConfig = getMysqlService(alias);
+    addition = {
+      services: { [alias]: getMysqlService(alias) },
+      volumes: [`${alias}_data`],
+      secrets: listSecretNames(alias),
+    };
+  } else if (serviceTypeLower === "umami") {
+    addition = getUmamiServices(alias);
   } else {
     log.error(`Unknown service type: ${serviceType}`);
-    log.info("Supported types: bun, mysql");
+    log.info("Supported types: bun, mysql, umami");
     process.exit(1);
   }
 
-  // Add service to config
-  composeConfig.services[alias] = serviceConfig;
+  Object.assign(composeConfig.services, addition.services);
 
   // Ensure volumes section exists
   if (!composeConfig.volumes) {
@@ -252,9 +322,8 @@ async function addService(
     }
   }
 
-  // Add volumes for MySQL if needed
-  if (serviceTypeLower === "mysql") {
-    composeConfig.volumes[`${alias}_data`] = {};
+  for (const volume of addition.volumes) {
+    composeConfig.volumes[volume] = {};
   }
 
   // Ensure networks section exists
@@ -280,8 +349,8 @@ async function addService(
   log.ok(`Service '${alias}' added successfully on VPS`);
   log.info(`Review and customize on VPS: ${composeFile}`);
 
-  if (serviceTypeLower === "mysql") {
-    await keepSecrets(projectName, listSecretNames(alias), config);
+  if (addition.secrets.length > 0) {
+    await keepSecrets(projectName, addition.secrets, config);
     log.info(`Its passwords are in: ${projectDir}/.env`);
   }
 }
@@ -673,7 +742,7 @@ export const composeCommands: Command[] = [
   },
   {
     usage: "add <type> <service>",
-    about: "Add a service of the type bun or mysql",
+    about: "Add a service of the type bun, mysql or umami",
     run: ([type = "", service = ""], project) =>
       addService(project.name, type, service, project),
   },

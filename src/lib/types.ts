@@ -24,7 +24,7 @@ export interface SSHResult {
 /**
  * Docker Compose service types
  */
-export type ServiceType = "bun" | "mysql";
+export type ServiceType = "bun" | "mysql" | "umami";
 
 /**
  * Docker Compose service configuration
@@ -69,6 +69,7 @@ export interface DockerComposeService {
   working_dir?: string;
   volumes?: string[];
   command?: string | string[];
+  depends_on?: Record<string, { condition: string }>;
   networks?: string[];
   restart?: string;
   environment?: Record<string, string> | string[];
