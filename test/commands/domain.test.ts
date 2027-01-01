@@ -27,7 +27,9 @@ test("serves an app over https on its domain", async () => {
     `https://party.test {
 	tls me@party.test
 	encode
-	reverse_proxy app:4100
+	reverse_proxy app:4100 {
+		lb_try_duration 30s
+	}
 }
 `,
   );
@@ -98,7 +100,7 @@ test("leaves out the certificate for a domain on http", async () => {
   await vps.run("domain", "add", "app:4100", "http://party.test");
 
   expect(await vps.read("caddy/config/sites/party.test.caddy")).toBe(
-    "http://party.test {\n\tencode\n\treverse_proxy app:4100\n}\n",
+    "http://party.test {\n\tencode\n\treverse_proxy app:4100 {\n\t\tlb_try_duration 30s\n\t}\n}\n",
   );
 });
 

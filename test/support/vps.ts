@@ -16,6 +16,7 @@ service="\${@: -1}"
 case "$*" in
   "network inspect web") [ -f "$FAKE_HOME/network-web" ] ;;
   "network create "*) touch "$FAKE_HOME/network-web" ;;
+  "compose restart"|"compose restart "*) echo "\${*:2}" >> "$FAKE_HOME/restarts" ;;
   "compose ps -q "*) [ ! -f "$FAKE_HOME/running/$project/$service" ] || echo 3f2a ;;
   "compose ps --services --status running") ls "$FAKE_HOME/running/$project" 2>/dev/null || true ;;
   "compose pull "*) cp "$FAKE_HOME/registry" "$FAKE_HOME/pulled" ;;

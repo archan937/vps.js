@@ -429,10 +429,11 @@ async function execProject(
 }
 
 /**
- * Restart a docker-compose project
+ * Restart a docker-compose project, or one service of it
  */
 async function restartProject(
   projectName: string,
+  serviceName: string | undefined,
   config: { vpsHost: string; vpsUser: string }
 ): Promise<void> {
   const composeHome = await getComposeHome(config);
@@ -464,11 +465,20 @@ async function restartProject(
     process.exit(1);
   }
 
-  log.info(`Restarting docker-compose project '${projectName}' on VPS`);
+  const name =
+    serviceName === undefined
+      ? `project '${projectName}'`
+      : `service '${serviceName}'`;
+
+  log.info(
+    serviceName === undefined
+      ? `Restarting docker-compose project '${projectName}' on VPS`
+      : `Restarting service '${serviceName}' in project '${projectName}' on VPS`
+  );
 
   const result = await sshExec(
 
-    `cd "${projectDir}" && docker compose restart`,
+    `cd "${projectDir}" && docker compose restart ${serviceName ?? ""}`,
 
     toSSHOptions(config)
 
@@ -482,11 +492,11 @@ async function restartProject(
   }
 
   if (!result.success) {
-    log.error(`Failed to restart project '${projectName}'`);
+    log.error(`Failed to restart ${name}`);
     process.exit(1);
   }
 
-  log.ok(`Project '${projectName}' restarted successfully`);
+  log.ok(`${name[0]?.toUpperCase()}${name.slice(1)} restarted successfully`);
 }
 
 /**
@@ -757,9 +767,10 @@ export const composeCommands: Command[] = [
     run: (_, project) => downProject(project.name, project),
   },
   {
-    usage: "restart",
-    about: "Restart the project",
-    run: (_, project) => restartProject(project.name, project),
+    usage: "restart [service]",
+    about: "Restart the project, or one service of it",
+    run: ([service], project) =>
+      restartProject(project.name, service, project),
   },
   {
     usage: "update",

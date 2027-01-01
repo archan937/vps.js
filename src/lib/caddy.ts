@@ -9,6 +9,7 @@ import { sshExecQuiet, sshExecStdout } from "./ssh.js";
 
 export const CADDY = "caddy";
 const NETWORK = "web";
+const RESTART_SECONDS = 30;
 const WEB_NETWORK = { name: NETWORK, external: true };
 const SITE = /^(https?:\/\/\S+) \{[^]*reverse_proxy (\S+)/;
 
@@ -24,7 +25,9 @@ const toSiteConfig = ({ scheme, domain, target, email }: Site): string =>
     `${scheme}://${domain} {`,
     ...(email ? [`\ttls ${email}`] : []),
     "\tencode",
-    `\treverse_proxy ${target}`,
+    `\treverse_proxy ${target} {`,
+    `\t\tlb_try_duration ${RESTART_SECONDS}s`,
+    "\t}",
     "}\n",
   ].join("\n");
 

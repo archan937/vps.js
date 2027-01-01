@@ -7,7 +7,7 @@ export interface Command {
   run: (args: string[], project: Project) => Promise<void>;
 }
 
-const SERVICE = "<service>";
+const SERVICES = ["<service>", "[service]"];
 
 export function checkArguments(
   name: string,
@@ -20,7 +20,7 @@ export function checkArguments(
   if (args.length < needed.length || (!isOpen && args.length > places.length)) {
     throw new Error(`Usage: vps ${usage}`);
   }
-  const service = args[places.indexOf(SERVICE)];
+  const service = args[places.findIndex((place) => SERVICES.includes(place))];
   if (service !== undefined && !isName(service)) {
     throw new Error(`Not a service: ${service}`);
   }

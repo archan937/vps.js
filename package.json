@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "bun test test",
-    "test:server": "bun test ./test/server/provision.server.ts ./test/server/audit.server.ts"
+    "test:server": "bun test ./test/server/provision.server.ts ./test/server/audit.server.ts ./test/server/restart.server.ts"
   },
   "devDependencies": {
     "@types/bun": "latest"

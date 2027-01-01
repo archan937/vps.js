@@ -90,9 +90,12 @@ Start, stop or restart it, as a whole or one service:
 vps up
 vps down
 vps restart
+vps restart app
 vps start app
 vps stop app
 ```
+
+After new code, `vps restart app` is enough: it leaves the database and the other services running.
 
 Run a command in a service:
 
@@ -155,6 +158,8 @@ vps domain add app:3000 https://myapp.com me@myapp.com
 ```
 
 This starts [Caddy](https://caddyserver.com) as the one web server of the VPS. For an `https` address it gets a certificate from Let's Encrypt, renews it, and sends visitors of `http` on to `https`. The email address belongs to that certificate.
+
+While an app restarts, a visitor waits up to 30 seconds for it instead of getting an error. A domain that you added earlier waits too once you run the same `vps domain add` again, with the same email address.
 
 The app gets the address of the visitor in the header `X-Forwarded-For`. Caddy replaces whatever a visitor puts in that header.
 

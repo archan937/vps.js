@@ -105,7 +105,7 @@ test.each([
       "  vps add <type> <service>",
       "  vps up",
       "  vps down",
-      "  vps restart",
+      "  vps restart [service]",
       "  vps update",
       "  vps start <service>",
       "  vps stop <service>",
@@ -133,6 +133,8 @@ test.each([
   ["too much", ["up", "party"], "Usage: vps up"],
   ["a service that leaves its folder", ["git", "clone", "..", "url"], "Not a service: .."],
   ["a service with a command in it", ["add", "bun", "$(touch x)"], "Not a service: $(touch x)"],
+  ["a restart with a command in it", ["restart", "$(touch x)"], "Not a service: $(touch x)"],
+  ["a restart of two services", ["restart", "app", "db"], "Usage: vps restart [service]"],
 ])("refuses %s and touches nothing", async (_, args, message) => {
   const vps = await startVps();
   await vps.run("init");

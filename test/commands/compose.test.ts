@@ -226,3 +226,17 @@ test("adds a service with any name, also one that JavaScript knows", async () =>
   const { services } = yaml.parse(await vps.read("party/docker-compose.yml"));
   expect(Object.keys(services)).toEqual(["constructor"]);
 });
+
+test.each([
+  ["one service and leaves the others running", ["app"], "restart app\n", "[INFO] Restarting service 'app' in project 'party' on VPS\n[OK] Service 'app' restarted successfully\n"],
+  ["the whole project", [], "restart\n", "[INFO] Restarting docker-compose project 'party' on VPS\n[OK] Project 'party' restarted successfully\n"],
+])("restarts %s", async (_, args, restarts, message) => {
+  const vps = await startVps();
+  await vps.run("init");
+
+  expect(await vps.run("restart", ...args)).toEqual({
+    exitCode: 0,
+    output: message,
+  });
+  expect(await vps.read("restarts")).toBe(restarts);
+});
